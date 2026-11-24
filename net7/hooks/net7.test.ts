@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { curve, guardArgv, isHost, isNear, isUp, judge, parseGuard, parseListen, parsePing, parsePorts, parseProbe, parseSpeed, parseSweep, parseWho, sayGuard, sayMs, sayOrg, sayPorts, sayReach, turned, veil, verdict, whence } from './register'
+import { curve, guardArgv, probeArgv, sweepArgv, isHost, isNear, isUp, judge, parseGuard, parseListen, parsePing, parsePorts, parseProbe, parseSpeed, parseSweep, parseWho, sayGuard, sayMs, sayOrg, sayPorts, sayReach, turned, veil, verdict, whence } from './register'
 
 const EMPTY = { at: 0, device: '', gateway: '', dns: '', hop: '', box: { sent: 0, got: 0, ms: 0 }, isp: { sent: 0, got: 0, ms: 0 }, world: [], web: { ok: false, name: 0, shake: 0, whole: 0 }, ports: [], trail: [] }
 const ping = (got: number, ms: string): string => `3 packets transmitted, ${got} received, ${Math.round(((3 - got) / 3) * 100)}% packet loss, time 408ms ${got > 0 ? `rtt min/avg/max/mdev = 0.609/${ms}/0.781/0.078 ms` : ''}`
@@ -186,4 +186,11 @@ test('the round is told as a verdict and four questions, the blind spots in one 
   expect(sayGuard(parseGuard(round(), '', 1))).not.toContain('answers from here')
   const shut = sayGuard(parseGuard(round({ inside: false, doors: [22] }), 'web1', 1))
   expect([shut.split('\n')[0], shut.includes('    everything inside: the keys, the programs, what listens')]).toEqual(['net7 guard · web1 · alert', true])
+})
+
+test('the way out is the default route with a gateway, not a VPN tunnel listed first', () => {
+  for (const argv of [probeArgv(''), sweepArgv()]) {
+    expect(argv[2]).toContain('/ via /')
+    expect(argv[2]).not.toContain("NR==1{print $5}")
+  }
 })

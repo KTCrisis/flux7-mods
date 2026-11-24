@@ -30,11 +30,16 @@ let guard: Guard | undefined
 
 const WORLD = ['1.1.1.1', '9.9.9.9'] as const
 const PAGE = 'https://cp.cloudflare.com/generate_204'
+// The way out to the home network: the first default route that names a gateway. A VPN tunnel (WireGuard, Proton)
+// adds its own default route without one, often listed first, and the box behind it is the one that matters here.
+const ROUTE = `read gw dev <<EOR
+$(ip route show default 2>/dev/null | awk '/ via /{for(i=1;i<NF;i++){if($i=="via")g=$(i+1); if($i=="dev")d=$(i+1)}; print g, d; exit}')
+EOR`
 // One shell for a whole reading, every probe at once, each answering on one line under its name. The ISP's
 // first router is found by a ping that is allowed two routers and no more: the second one says so, and names
 // itself. It is passed back in ($0) at the next reading so that it is looked for only once.
 const PROBE = `
-gw=$(ip route show default 2>/dev/null | awk 'NR==1{print $3}'); dev=$(ip route show default 2>/dev/null | awk 'NR==1{print $5}')
+${ROUTE}
 echo "@route $gw $dev"
 echo "@dns $(awk '$1=="nameserver"{print $2; exit}' /etc/resolv.conf 2>/dev/null)"
 hop="$0"
@@ -183,7 +188,8 @@ export const parseSpeed = (out: string, at: number): Speed | undefined => {
 // anywhere else (a public address, a large company network) the sweep is refused.
 const SWEEP = `
 command -v nmap >/dev/null || { echo "@nonmap"; exit 0; }
-dev=$(ip route show default 2>/dev/null | awk 'NR==1{print $5}'); net=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk 'NR==1{print $4}')
+${ROUTE}
+net=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk 'NR==1{print $4}')
 echo "@net $net"
 case "$net" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;; *) echo "@refused"; exit 0;; esac
 [ "\${net##*/}" -ge 22 ] || { echo "@refused"; exit 0; }
