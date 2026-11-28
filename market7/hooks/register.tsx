@@ -5,7 +5,7 @@
 // It never trades and never writes to those tools: it shows what they print.
 
 import { atom, read, update } from 'claude-code'
-import type { Engine, Register } from 'claude-code'
+import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Coin, Crypto, Desk, Pick, Position, Stocks } from '../types'
 import { clock, fixed, frac, lpad, money, pad, pct, price, remoteCommand, server, shellDir } from './parse'
@@ -28,7 +28,7 @@ let loading = false
 
 async function runJson($: Engine, script: string, timeoutMs: number): Promise<unknown> {
   const r = await $.process.run(['sh', '-c', script], { timeoutMs })
-  if (r.exitCode !== 0) throw new Error((r.stderr || `exit ${r.exitCode}`).trim().split('\n').slice(-1)[0].slice(0, 120))
+  if (r.exitCode !== 0) throw new Error(((r.stderr || `exit ${r.exitCode}`).trim().split('\n').pop() ?? '').slice(0, 120))
   return JSON.parse(r.stdout)
 }
 
@@ -48,8 +48,8 @@ async function load($: Engine, o: Options): Promise<void> {
     envFile === null ? null : $.process.run(['sh', '-c',
       `. ${envFile} 2>/dev/null; [ -n "$SERVER" ] || exit 3; ` +
       `ssh -o BatchMode=yes -o ConnectTimeout=10 "$SERVER" '${remoteCommand()}'`], { timeoutMs: 60_000 })
-      .then(r => (r.exitCode === 3 ? null : r.exitCode === 0 ? server(r.stdout) : (() => { throw new Error(`ssh exit ${r.exitCode}`) })()))
-      .catch(e => { errors.push(`serveur : ${String(e?.message ?? e)}`); return null }),
+      .then((r: { exitCode: number; stdout: string }) => (r.exitCode === 3 ? null : r.exitCode === 0 ? server(r.stdout) : (() => { throw new Error(`ssh exit ${r.exitCode}`) })()))
+      .catch((e: unknown) => { errors.push(`serveur : ${String((e as Error)?.message ?? e)}`); return null }),
   ])
   await update($, desk, d => ({
     // a source that failed keeps its last reading rather than blanking the pane
@@ -127,7 +127,7 @@ export const register: Register = (on, options) => {
         {s?.positions.map((p, i) => position(p, `p${i}`))}
 
         {v && v.books.length > 0 && <Text> </Text>}
-        {v && v.books.length > 0 && head(`FANTÔMES  ·  depuis le ${v.books[0].since}`)}
+        {v && v.books.length > 0 && head(`FANTÔMES  ·  depuis le ${v.books[0]?.since ?? ''}`)}
         {v?.books.map((b, i) => (
           <Text key={`b${i}`} wrap="truncate-end">
             {pad(b.name, 13)}{lpad(money(b.value), 9)} <Text color={signColor(b.value - b.start)}>{lpad(frac(b.value / b.start - 1), 5)}</Text>

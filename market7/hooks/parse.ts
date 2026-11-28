@@ -23,9 +23,9 @@ const json = (text: string | undefined): any => {
 const ends = (text: string | undefined): [Record<string, string>, Record<string, string>] | null => {
   const lines = (text ?? '').split('\n').map(l => l.trim()).filter(Boolean)
   if (lines.length < 2) return null
-  const head = lines[0].split(',')
-  const row = (l: string) => Object.fromEntries(l.split(',').map((v, i) => [head[i], v]))
-  return [row(lines[1]), row(lines[lines.length - 1])]
+  const head = (lines[0] ?? '').split(',')
+  const row = (l: string) => Object.fromEntries(l.split(',').map((v, i) => [head[i] ?? String(i), v]))
+  return [row(lines[1] ?? ''), row(lines[lines.length - 1] ?? '')]
 }
 
 const num = (v: string | undefined): number | null => {

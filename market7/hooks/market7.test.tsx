@@ -39,10 +39,10 @@ test('the pane reads the three sources and draws every section, on every surface
     const cmd = String(e.argv[2] ?? '')
     const out = cmd.includes('run_valuation') ? JSON.stringify(DESK.stocks)
       : cmd.includes('trend_screen') ? JSON.stringify(DESK.crypto) : SERVER_OUT
-    return { value: { exitCode: 0, stdout: out, stderr: '' } }
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await $.command.run({ command: 'market', args: 'refresh' })
+  await $.command.run({ command: 'market', args: 'refresh', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /HPE/ }))?.text).toContain('Hewlett Packard')
@@ -63,9 +63,10 @@ test('the server output is parsed into books and the plan', () => {
   ].join('\n')
   expect(Object.keys(sections(text)).length).toBe(3)
   const s = server(text)
-  expect(s.books[0].value).toBe(5250)
-  expect(s.books[0].pending).toEqual(['+HPE'])
-  expect(Math.round((s.books[0].ref ?? 0) * 100)).toBe(2)
+  const b = s.books[0]!
+  expect(b.value).toBe(5250)
+  expect(b.pending).toEqual(['+HPE'])
+  expect(Math.round((b.ref ?? 0) * 100)).toBe(2)
   expect(s.plan?.tranches).toBe(1)
   expect(s.plan?.pending).toBe('buy')
 })
