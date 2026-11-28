@@ -226,7 +226,8 @@ export const register: Register = (on, options) => {
         <Text color={WHITE}>{` ${lpad(fixed(m.fpe), 6)} ${figure} `}</Text>
         <Text color={trendColor(m.trend?.[0], m.trend?.[1])}>{m.trend ? `${m.trend[0]}/${m.trend[1]}` : '  - '}</Text>
         {curveCells > 0 && <Text color={trendColor(m.trend?.[0], m.trend?.[1])}>{` ${pad(spark(m.spark, curveCells), curveCells)}`}</Text>}
-        {m.buy ? <Text dimColor>{`  ${m.buy[0]}=${Math.round(m.buy[1])}$`}</Text> : m.buy === null ? null : <Text color={NEON_RED}>{'  trop cher'}</Text>}
+        {m.buy && m.buy[0] > 0 ? <Text dimColor>{`  ${m.buy[0]}=${Math.round(m.buy[1])}$`}</Text>
+          : m.buy ? <Text color={NEON_RED}>{'  > 1 ligne'}</Text> : null}
       </Text>
     )
     const position = (p: Position, key: string) => (
@@ -238,7 +239,9 @@ export const register: Register = (on, options) => {
         <Text color={signColor(p.pnl_pct)}>{` ${lpad(pct(p.pnl_pct), 5)}`}</Text>
         <Text color={WHITE}>{`  PER ${lpad(fixed(p.fpe), 5)}  dir ${p.direction || '-'}  `}</Text>
         <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{p.trend ? `${p.trend[0]}/${p.trend[1]}` : '  - '}</Text>
-        <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{`  ${spark(p.spark, Math.max(8, Math.min(30, inner - 46)))}`}</Text>
+        {(p.spark?.length ?? 0) >= 20
+          ? <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{`  ${spark(p.spark, Math.max(8, Math.min(30, inner - 46)))}`}</Text>
+          : <Text dimColor>{`  cotée depuis ${p.spark?.length ?? 0} séances`}</Text>}
       </Text>
     )
 
@@ -313,8 +316,9 @@ export const register: Register = (on, options) => {
           {btc && (
             <Text backgroundColor={BLACK} wrap="truncate-end">
               <Text color={NEON_AMBER}>{'┄ '}</Text>
-              <Text dimColor>{btc.level ? `${btc.state === 'dehors' ? 'entrée au-dessus de' : 'sortie sous'} ${price(btc.level)} (${frac(btc.gap)})` : ''}</Text>
-              <Text dimColor>{avg ? `  ·  ton prix moyen ${price(avg)}` : ''}</Text>
+              <Text dimColor>{btc.level ? `${btc.state === 'dehors' ? 'entrée de la règle au-dessus de' : 'sortie sous'} ${price(btc.level)} (${frac(btc.gap)})` : ''}</Text>
+              {avg ? <Text color={NEON_AMBER}>{'   ┄ '}</Text> : null}
+              <Text dimColor>{avg ? `ton prix de revient ${price(avg)}, frais compris` : ''}</Text>
               <Text dimColor>{'  ·  120 jours'}</Text>
             </Text>
           )}
