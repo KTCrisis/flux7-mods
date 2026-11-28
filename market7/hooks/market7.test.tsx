@@ -57,7 +57,7 @@ test('the pane reads the three sources and draws every section, on every surface
     expect((await ui.find({ type: 'Text', text: /NVDA/ }))?.text).toContain('+1.2%')
     expect((await ui.find({ type: 'Text', text: /^BTC 60 000/ }))?.text).toContain('trend 0/6')
     expect(await ui.find({ type: 'Text', text: /cours en direct/ })).toBeTruthy()
-    expect((await ui.find({ type: 'Text', text: /entrée au-dessus de/ }))?.text).toContain('73 906 (+25%)')
+    expect((await ui.find({ type: 'Text', text: /entrée de la règle au-dessus de/ }))?.text).toContain('73 906 (+25%)')
     expect((await ui.find({ type: 'Text', text: /^tranches/ }))?.text).toContain('■□□□ 1/4')
     expect(await ui.find({ type: 'Text', text: /ordres \+HPE/ })).toBeTruthy()
     await ui.unmount()
