@@ -109,3 +109,52 @@ export const shellDir = (dir: string): string | null => {
   if (d === '' || /["`\\$]/.test(d.replace(/^~/, ''))) return null
   return `"${d.replace(/^~(?=\/|$)/, '$HOME')}"`
 }
+
+// ── Curves ───────────────────────────────────────────────────────
+
+const BLOCKS = '▁▂▃▄▅▆▇█'
+// A series squeezed into `cells` block characters, the newest on the right.
+export const spark = (series: readonly number[] | null | undefined, cells: number): string => {
+  const xs = (series ?? []).filter(Number.isFinite)
+  if (xs.length < 2 || cells < 2) return ''
+  const pts = Array.from({ length: cells }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (cells - 1))] ?? 0)
+  const lo = Math.min(...pts), hi = Math.max(...pts)
+  return pts.map(v => BLOCKS[hi === lo ? 3 : Math.round(((v - lo) / (hi - lo)) * 7)] ?? ' ').join('')
+}
+
+// braille dot bits by [row in the cell 0..3 from the top][column 0..1]
+const DOT = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]]
+export type Chart = { lines: { text: string; isLevel: boolean[] }[]; lo: number; hi: number }
+
+// A price line in braille dots, two points to a cell, `rows` cells high; each level (a price the plan cares
+// about) is a dotted line across, marked so the pane can tint the cells it holds alone.
+export const chart = (series: readonly number[], cells: number, rows: number, levels: readonly number[] = []): Chart => {
+  const xs = series.filter(Number.isFinite)
+  const w = cells * 2, h = rows * 4
+  const pts = xs.length < 2 ? [] : Array.from({ length: w }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (w - 1))] ?? 0)
+  const shown = levels.filter(Number.isFinite)
+  const lo = Math.min(...pts, ...shown), hi = Math.max(...pts, ...shown)
+  const y = (v: number) => (hi === lo ? Math.floor(h / 2) : Math.round(((hi - v) / (hi - lo)) * (h - 1)))
+  const line = Array.from({ length: rows }, () => new Array<number>(cells).fill(0))
+  const lvl = Array.from({ length: rows }, () => new Array<number>(cells).fill(0))
+  const set = (grid: number[][], px: number, py: number) => {
+    const row = grid[py >> 2]
+    if (row !== undefined) row[px >> 1] = (row[px >> 1] ?? 0) | (DOT[py & 3]?.[px & 1] ?? 0)
+  }
+  let prev: number | undefined
+  pts.forEach((v, px) => {
+    const py = y(v)
+    // join to the previous point so a jump stays a line, not two dots
+    const from = prev === undefined ? py : prev
+    for (let k = Math.min(from, py); k <= Math.max(from, py); k++) set(line, px, k)
+    prev = py
+  })
+  for (const v of shown) for (let px = 0; px < w; px += 2) set(lvl, px, y(v))
+  return {
+    lo, hi,
+    lines: line.map((row, r) => ({
+      text: row.map((v, c) => String.fromCharCode(0x2800 + (v | (lvl[r]?.[c] ?? 0)))).join(''),
+      isLevel: row.map((v, c) => v === 0 && (lvl[r]?.[c] ?? 0) !== 0),
+    })),
+  }
+}

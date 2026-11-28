@@ -7,6 +7,7 @@
 export type Pick = {
   ticker: string; name?: string; sector?: string; price?: number | null; fpe?: number | null; rel?: number | null
   rg?: number | null; direction?: string; flags?: string[]; trend?: [number, number] | null; buy?: [number, number] | null
+  spark?: number[] | null   // the last daily closes, oldest first
 }
 export type Position = Pick & { qty: number; cost: number; currency: string; pnl_pct: number | null }
 export type Stocks = {
@@ -20,6 +21,7 @@ export type Stocks = {
 export type Coin = {
   coin: string; price: number; vote: number; m1: number; hi: number; state: string; since: string
   level: number | null; gap: number | null; mvrv: { ratio: number; zone: string; pctile: number } | null
+  spark?: number[] | null
 }
 export type Asset = { asset: string; qty: number; price: number; value: number; cash: boolean; vote: number | null; state: string | null }
 export type Crypto = { date: string; n: number; inside: Coin[]; near: Coin[]; btc: Coin | null; portfolio: { worth: number; assets: Asset[] } | null }
@@ -35,5 +37,7 @@ export type Desk = { stocks: Stocks | null; crypto: Crypto | null; server: Serve
 declare module 'claude-code' {
   interface PluginState {
     market7: { desk: Shaped<Desk> }
+    // Read only: avatar7 owns it and says which face is on duty; the frame takes its color, as the other panes do.
+    avatar7: { color: string }
   }
 }

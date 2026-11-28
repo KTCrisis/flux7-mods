@@ -8,16 +8,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Coin, Crypto, Desk, Pick, Position, Stocks } from '../types'
-import { clock, fixed, frac, lpad, money, pad, pct, price, remoteCommand, server, shellDir } from './parse'
+import { chart, clock, fixed, frac, lpad, money, pad, pct, price, remoteCommand, server, shellDir, spark } from './parse'
 
 const PANE = 'market7'
 const EMPTY: Desk = { stocks: null, crypto: null, server: null, errors: [], at: 0, busy: false }
-const desk = atom({ plugin: 'market7', key: 'desk' } as const, EMPTY, { shape: 'desk-1' })
+const desk = atom({ plugin: 'market7', key: 'desk' } as const, EMPTY, { shape: 'desk-2' })
 
-const GREEN = '#5fd787'
-const RED = '#ff5f5f'
-const AMBER = '#ffaf00'
-const CYAN = '#5fd7ff'
 
 type Options = { stocks_dir: string; crypto_dir: string; server_env: string; refresh_minutes: number }
 
@@ -72,10 +68,20 @@ async function show($: Engine, o: Options, force: boolean): Promise<void> {
 }
 
 // ── Drawing ──────────────────────────────────────────────────────
+// The look of the other flux7 panes: black ground, a round frame in the color of avatar7's face on duty,
+// neon tones, curves in braille dots.
+
+const BLACK = '#000000'
+const WHITE = '#e8fff4'
+const NEON_GREEN = '#3ddc84'
+const NEON_RED = '#ff2a6d'
+const NEON_AMBER = '#ffb000'
+const NEON_CYAN = '#00e5ff'
+const tint = { plugin: 'avatar7', key: 'color' } as const
 
 const trendColor = (up: number | undefined, n: number | undefined) =>
-  !n ? undefined : up! * 2 > n ? GREEN : up! * 2 < n ? RED : undefined
-const signColor = (x: number | null | undefined) => (x === null || x === undefined ? undefined : x >= 0 ? GREEN : RED)
+  !n ? WHITE : up! * 2 > n ? NEON_GREEN : up! * 2 < n ? NEON_RED : NEON_AMBER
+const signColor = (x: number | null | undefined) => (x === null || x === undefined ? WHITE : x >= 0 ? NEON_GREEN : NEON_RED)
 
 export const register: Register = (on, options) => {
   const o = options as unknown as Options
@@ -84,90 +90,142 @@ export const register: Register = (on, options) => {
     const { Box, Text } = $.ui.resolve(e)
     watch($, o)                       // after a reload the pane is still open and the timer is gone
     const d = await read($, desk)
-    const w = Math.max(40, (e.props.bodyColumns ?? 80) - 2)
-    const name = Math.max(8, Math.min(22, w - 50))
-    const head = (t: string) => <Text bold color={CYAN}>{t}</Text>
-    const dim = (t: string) => <Text dimColor>{t}</Text>
+    const { value: color } = await $.state.get(tint)
+    const accent = typeof color === 'string' && color !== '' ? color : NEON_CYAN
+    const rows = e.props.scroll?.bodyRows ?? 40
+    const inner = Math.max(40, (e.props.bodyColumns ?? 80) - 4)
+    // a row: ticker 7, name, price 9, PER 6, one figure 6, trend 5, curve, purchase 10
+    const curveCells = inner >= 90 ? 16 : inner >= 70 ? 10 : 0
+    const name = Math.max(0, Math.min(24, inner - 43 - curveCells - (curveCells ? 1 : 0)))
+    const T = (p: { children?: string; color?: string; bold?: boolean; dim?: boolean; k?: string }) =>
+      <Text key={p.k} backgroundColor={BLACK} color={p.color ?? WHITE} bold={p.bold} dimColor={p.dim} wrap="truncate-end">{p.children}</Text>
+    const gap = (k: string) => <Text key={k} backgroundColor={BLACK}> </Text>
+    const head = (t: string, k: string) => <Text key={k} backgroundColor={BLACK} bold color={accent} wrap="truncate-end">{t}</Text>
 
-    const pick = (m: Pick, extra: string, key: string) => (
-      <Text key={key} wrap="truncate-end">
-        {pad(m.ticker, 7)}{pad(m.name ?? '', name)} {lpad(price(m.price), 9)} {lpad(fixed(m.fpe), 6)} {extra}{' '}
+    const pick = (m: Pick, figure: string, key: string) => (
+      <Text key={key} backgroundColor={BLACK} wrap="truncate-end">
+        <Text color={accent}>{pad(m.ticker, 7)}</Text>
+        <Text color={WHITE}>{name ? pad(m.name ?? '', name) + ' ' : ''}{lpad(price(m.price), 9)} {lpad(fixed(m.fpe), 6)} {figure} </Text>
         <Text color={trendColor(m.trend?.[0], m.trend?.[1])}>{m.trend ? `${m.trend[0]}/${m.trend[1]}` : '  - '}</Text>
-        {m.buy ? <Text dimColor>{`  ${m.buy[0]}=${Math.round(m.buy[1])}$`}</Text> : m.buy === null ? null : ''}
+        {curveCells > 0 && <Text color={trendColor(m.trend?.[0], m.trend?.[1])}>{` ${pad(spark(m.spark, curveCells), curveCells)}`}</Text>}
+        {m.buy ? <Text dimColor>{`  ${m.buy[0]}=${Math.round(m.buy[1])}$`}</Text> : m.buy === null ? null : <Text color={NEON_RED}>{'  trop cher'}</Text>}
       </Text>
     )
     const position = (p: Position, key: string) => (
-      <Text key={key} wrap="truncate-end">
-        {pad(p.ticker, 8)}{lpad(price(p.price), 9)} <Text color={signColor(p.pnl_pct)}>{lpad(pct(p.pnl_pct), 5)}</Text>
-        {`  PER ${lpad(fixed(p.fpe), 5)}  dir ${p.direction || '-'}  `}
-        <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{p.trend ? `${p.trend[0]}/${p.trend[1]}` : '-'}</Text>
-        <Text dimColor>{(p.flags ?? []).length ? `  ${(p.flags ?? []).join(' ')}` : ''}</Text>
+      <Text key={key} backgroundColor={BLACK} wrap="truncate-end">
+        <Text color={accent}>{pad(p.ticker, 8)}</Text>
+        <Text color={WHITE}>{lpad(price(p.price), 9)} </Text>
+        <Text color={signColor(p.pnl_pct)}>{lpad(pct(p.pnl_pct), 5)}</Text>
+        <Text color={WHITE}>{`  PER ${lpad(fixed(p.fpe), 5)}  dir ${p.direction || '-'}  `}</Text>
+        <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{p.trend ? `${p.trend[0]}/${p.trend[1]}` : '  - '}</Text>
+        <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{`  ${spark(p.spark, Math.max(8, Math.min(30, inner - 46)))}`}</Text>
       </Text>
     )
-    const coin = (c: Coin) => `${c.coin} ${frac(c.gap)}`
 
     const s = d.stocks, c = d.crypto, v = d.server
     const btc = c?.btc
+    const plan = v?.plan
+    const avg = plan && plan.qty > 0 ? plan.invested / plan.qty : null
+    // The Bitcoin chart takes what the rest leaves, between 3 and 8 rows.
+    const used = 24 + (s ? s.positions.length + Math.min(6, s.candidates.length) + Math.min(6, s.promising.length) : 0) + (v?.books.length ?? 0)
+    const chartRows = Math.max(3, Math.min(8, rows - used))
+    const levels = [btc?.level, avg].filter((x): x is number => typeof x === 'number')
+    const btcChart = btc?.spark && btc.spark.length > 1 ? chart(btc.spark, Math.max(20, inner - 12), chartRows, levels) : null
+
     return (
-      <Box flexDirection="column" paddingX={1}>
-        <Text>
-          <Text bold>market7</Text>
-          {dim(`  ${d.at === 0 ? 'jamais lu' : `lu à ${clock(d.at)}`}${d.busy ? ' · lecture…' : ''}  ·  /market refresh`)}
-        </Text>
-        {d.errors.map((x, i) => <Text key={`err${i}`} color={AMBER} wrap="truncate-end">{x}</Text>)}
+      <Box flexDirection="column" width="100%" height={rows > 0 ? rows : undefined} backgroundColor={BLACK}>
+        <Box flexDirection="column" borderStyle="round" borderColor={accent} paddingX={1} backgroundColor={BLACK}>
+          <Text backgroundColor={BLACK} wrap="truncate-end">
+            <Text bold color={accent}>{'MARKET7'}</Text>
+            <Text dimColor>{`  ${d.at === 0 ? 'jamais lu' : `lu à ${clock(d.at)}`}`}</Text>
+            {d.busy && <Text color={NEON_AMBER}>{'  lecture…'}</Text>}
+            <Text dimColor>{'  ·  /market refresh'}</Text>
+          </Text>
+          {d.errors.map((x, i) => <T k={`err${i}`} color={NEON_AMBER}>{x}</T>)}
 
-        <Text> </Text>
-        {head(`ACTIONS${s ? `  ·  ${s.n_candidates} sous-cotées, ${s.n_promising} prometteuses` : ''}`)}
-        {!s && dim(d.busy ? 'lecture de l’écran de valorisation…' : 'pas de lecture')}
-        {s && dim(`${pad('', 7)}${pad('sous-cotées', name)} ${lpad('prix', 9)} ${lpad('PER', 6)} /sect trend  achat`)}
-        {s?.candidates.slice(0, 6).map((m, i) => pick(m, lpad(fixed(m.rel, 2), 5), `c${i}`))}
-        {s && dim(`${pad('', 7)}${pad('prometteuses', name)} ${lpad('prix', 9)} ${lpad('PER', 6)} crois trend  achat`)}
-        {s?.promising.slice(0, 6).map((m, i) => pick(m, lpad(pct(m.rg), 5), `g${i}`))}
-        {s && dim('mes positions')}
-        {s?.positions.map((p, i) => position(p, `p${i}`))}
+          {gap('g1')}
+          {head(`▌ACTIONS${s ? `  ${s.n_candidates} sous-cotées · ${s.n_promising} prometteuses` : ''}`, 'h1')}
+          {!s && <T k="s0" dim>{d.busy ? 'lecture de l’écran de valorisation…' : 'pas de lecture'}</T>}
+          {s && <T k="s1" dim>{`${pad('', 7)}${name ? pad('sous-cotées', name) + ' ' : ''}${lpad('cours', 9)} ${lpad('PER', 6)} ${lpad('/sect', 5)} trend${curveCells ? ' ' + pad('120 j', curveCells) : ''}  achat`}</T>}
+          {s?.candidates.slice(0, 6).map((m, i) => pick(m, lpad(fixed(m.rel, 2), 5), `c${i}`))}
+          {s && <T k="s2" dim>{`${pad('', 7)}${name ? pad('prometteuses', name) + ' ' : ''}${lpad('cours', 9)} ${lpad('PER', 6)} ${lpad('crois', 5)} trend${curveCells ? ' ' + pad('120 j', curveCells) : ''}  achat`}</T>}
+          {s?.promising.slice(0, 6).map((m, i) => pick(m, lpad(pct(m.rg), 5), `g${i}`))}
+          {s && <T k="s3" dim>{'mes positions'}</T>}
+          {s?.positions.map((p, i) => position(p, `p${i}`))}
 
-        {v && v.books.length > 0 && <Text> </Text>}
-        {v && v.books.length > 0 && head(`FANTÔMES  ·  depuis le ${v.books[0]?.since ?? ''}`)}
-        {v?.books.map((b, i) => (
-          <Text key={`b${i}`} wrap="truncate-end">
-            {pad(b.name, 13)}{lpad(money(b.value), 9)} <Text color={signColor(b.value - b.start)}>{lpad(frac(b.value / b.start - 1), 5)}</Text>
-            {dim(`  S&P égal ${frac(b.ref)}  ·  ${b.lines} lignes, ${money(b.cash)} libres`)}
-            {b.pending.length > 0 && <Text color={AMBER}>{`  ordres : ${b.pending.join(' ')}`}</Text>}
-            {b.missed > 0 && <Text color={AMBER}>{`  ${b.missed} séance(s) manquée(s)`}</Text>}
-          </Text>
-        ))}
+          {v && v.books.length > 0 && gap('g2')}
+          {v && v.books.length > 0 && head(`▌FANTÔMES  depuis le ${v.books[0]?.since ?? ''}`, 'h2')}
+          {v?.books.map((b, i) => (
+            <Text key={`b${i}`} backgroundColor={BLACK} wrap="truncate-end">
+              <Text color={accent}>{pad(b.name, 13)}</Text>
+              <Text color={WHITE}>{lpad(money(b.value), 9)} </Text>
+              <Text color={signColor(b.value - b.start)}>{lpad(frac(b.value / b.start - 1), 5)}</Text>
+              <Text dimColor>{`  S&P égal ${frac(b.ref)}  ·  ${b.lines} lignes · ${money(b.cash)} libres`}</Text>
+              {b.pending.length > 0 && <Text color={NEON_AMBER}>{`  ordres ${b.pending.join(' ')}`}</Text>}
+              {b.missed > 0 && <Text color={NEON_AMBER}>{`  ${b.missed} séance(s) manquée(s)`}</Text>}
+            </Text>
+          ))}
 
-        <Text> </Text>
-        {head(`CRYPTO${c ? `  ·  ${c.inside.length} dedans sur ${c.n}` : ''}`)}
-        {!c && dim(d.busy ? 'lecture de l’écran crypto…' : 'pas de lecture')}
-        {btc && (
-          <Text wrap="truncate-end">
-            {`BTC ${price(btc.price)} $  `}
-            <Text color={trendColor(btc.vote, 6)}>{`${btc.vote}/6`}</Text>
-            {`  prix de revient ${fixed(btc.mvrv?.ratio, 2)} ${btc.mvrv?.zone ?? ''}  `}
-            <Text dimColor>{btc.level ? `${btc.state === 'dehors' ? 'entrée >' : 'sortie <'} ${price(btc.level)} (${frac(btc.gap)})` : ''}</Text>
-          </Text>
-        )}
-        {c && c.inside.length > 0 && <Text wrap="truncate-end">{dim('dedans  ')}{c.inside.map(x => `${x.coin} ${x.vote}/6`).join('  ')}</Text>}
-        {c && c.near.length > 0 && <Text wrap="truncate-end">{dim('proches de l’entrée  ')}{c.near.map(coin).join('  ')}</Text>}
-        {c?.portfolio && (
-          <Text wrap="truncate-end">
-            {dim(`Kraken ${money(c.portfolio.worth)}  `)}
-            {c.portfolio.assets.map(a => (a.cash ? `${a.asset} ${money(a.value)}` : `${a.asset} ${money(a.value)} (${a.vote ?? '-'}/6 ${a.state ?? ''})`)).join('  ·  ')}
-          </Text>
-        )}
-        {v?.plan && (
-          <Text wrap="truncate-end">
-            {dim('plan Bitcoin  ')}
-            {`${v.plan.tranches}/4 tranches, ${money(v.plan.invested)} investis`}
-            {v.plan.qty > 0 ? `, prix moyen ${price(v.plan.invested / v.plan.qty)} $` : ''}
-            {btc && v.plan.qty > 0 ? <Text color={signColor(btc.price * v.plan.qty - v.plan.invested)}>{`, ${frac((btc.price * v.plan.qty) / v.plan.invested - 1)}`}</Text> : ''}
-            {dim(`  ·  sortie ${v.plan.armed ? 'armée' : 'non armée'}`)}
-            {v.plan.pending && <Text color={AMBER}>{`  ·  ${v.plan.pending === 'buy' ? 'tranche proposée' : 'signal de sortie'} : réponds au bot`}</Text>}
-          </Text>
-        )}
-        <Text> </Text>
-        {dim('Lecture seule. Les écrans suivent des règles mesurées, pas des prévisions.')}
+          {gap('g3')}
+          {head(`▌CRYPTO${c ? `  ${c.inside.length} dedans sur ${c.n}` : ''}`, 'h3')}
+          {!c && <T k="c0" dim>{d.busy ? 'lecture de l’écran crypto…' : 'pas de lecture'}</T>}
+          {btc && (
+            <Text backgroundColor={BLACK} wrap="truncate-end">
+              <Text bold color={accent}>{'BTC '}</Text>
+              <Text bold color={WHITE}>{`${price(btc.price)} $  `}</Text>
+              <Text color={signColor(btc.m1)}>{`${frac(btc.m1)} sur 30 j  `}</Text>
+              <Text color={trendColor(btc.vote, 6)}>{`trend ${btc.vote}/6  `}</Text>
+              <Text color={WHITE}>{`revient ${fixed(btc.mvrv?.ratio, 2)} ${btc.mvrv?.zone ?? ''}`}</Text>
+            </Text>
+          )}
+          {btcChart?.lines.map((l, r) => (
+            <Text key={`ch${r}`} backgroundColor={BLACK} wrap="truncate-end">
+              {[...l.text].map((ch, i) => (
+                <Text key={String(i)} color={l.isLevel[i] ? NEON_AMBER : trendColor(btc?.vote, 6)}>{ch}</Text>
+              ))}
+              <Text dimColor>{r === 0 ? `  ${price(btcChart.hi)}` : r === btcChart.lines.length - 1 ? `  ${price(btcChart.lo)}` : ''}</Text>
+            </Text>
+          ))}
+          {btc && (
+            <Text backgroundColor={BLACK} wrap="truncate-end">
+              <Text color={NEON_AMBER}>{'┄ '}</Text>
+              <Text dimColor>{btc.level ? `${btc.state === 'dehors' ? 'entrée au-dessus de' : 'sortie sous'} ${price(btc.level)} (${frac(btc.gap)})` : ''}</Text>
+              <Text dimColor>{avg ? `  ·  ton prix moyen ${price(avg)}` : ''}</Text>
+              <Text dimColor>{'  ·  120 jours'}</Text>
+            </Text>
+          )}
+          {c && c.inside.length > 0 && (
+            <Text backgroundColor={BLACK} wrap="truncate-end">
+              <Text dimColor>{'dedans   '}</Text>
+              {c.inside.map((x, i) => <Text key={x.coin} color={NEON_GREEN}>{`${i ? '  ' : ''}${x.coin} ${x.vote}/6`}</Text>)}
+            </Text>
+          )}
+          {c && c.near.length > 0 && (
+            <Text backgroundColor={BLACK} wrap="truncate-end">
+              <Text dimColor>{'proches  '}</Text>
+              {c.near.map((x, i) => <Text key={x.coin} color={NEON_AMBER}>{`${i ? '  ' : ''}${x.coin} ${frac(x.gap)}`}</Text>)}
+            </Text>
+          )}
+          {c?.portfolio && (
+            <Text backgroundColor={BLACK} wrap="truncate-end">
+              <Text color={accent}>{'Kraken   '}</Text>
+              <Text bold color={WHITE}>{money(c.portfolio.worth)}</Text>
+              <Text dimColor>{'  ·  '}</Text>
+              <Text color={WHITE}>{c.portfolio.assets.map(a => `${a.asset} ${money(a.value)}`).join('  ·  ')}</Text>
+            </Text>
+          )}
+          {plan && (
+            <Text backgroundColor={BLACK} wrap="truncate-end">
+              <Text color={accent}>{'tranches '}</Text>
+              <Text color={WHITE}>{`${'■'.repeat(plan.tranches)}${'□'.repeat(Math.max(0, 4 - plan.tranches))} ${plan.tranches}/4  ${money(plan.invested)}`}</Text>
+              {btc && plan.qty > 0 && <Text color={signColor(btc.price * plan.qty - plan.invested)}>{`  ${frac((btc.price * plan.qty) / plan.invested - 1)}`}</Text>}
+              <Text dimColor>{`  ·  sortie ${plan.armed ? 'armée' : 'non armée'}`}</Text>
+              {plan.pending && <Text color={NEON_AMBER}>{`  ·  ${plan.pending === 'buy' ? 'tranche proposée' : 'signal de sortie'}, réponds au bot`}</Text>}
+            </Text>
+          )}
+          {gap('g4')}
+          <T k="foot" dim>{'lecture seule · des règles mesurées, pas des prévisions'}</T>
+        </Box>
       </Box>
     )
   })
