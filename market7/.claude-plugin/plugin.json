@@ -1,0 +1,33 @@
+{
+  "name": "market7",
+  "version": "0.1.0",
+  "description": "The day's market reading in a pane: best stock candidates, crypto trend signals, and your positions, read from two local screens and a server, never trading",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "stocks_dir": {
+      "type": "string",
+      "title": "Stock screen folder",
+      "description": "Folder of the valuation screen (run_valuation.py --json), e.g. ~/ibkr-bot; empty skips the stocks",
+      "default": "~/ibkr-bot"
+    },
+    "crypto_dir": {
+      "type": "string",
+      "title": "Crypto screen folder",
+      "description": "Folder of the crypto trend screen (tools/trend_screen.py --json), e.g. ~/kraken-bot; empty skips the crypto",
+      "default": "~/kraken-bot"
+    },
+    "server_env": {
+      "type": "string",
+      "title": "Server file",
+      "description": "File holding SERVER=user@host, the machine that runs the shadow books and the tranche plan; empty or missing skips them",
+      "default": "~/.config/flux7/market7.env"
+    },
+    "refresh_minutes": {
+      "type": "number",
+      "title": "Refresh every (minutes)",
+      "description": "How often the pane reads the screens again while it is open",
+      "default": 60
+    }
+  }
+}

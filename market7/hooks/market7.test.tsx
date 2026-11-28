@@ -1,0 +1,79 @@
+import { expect, test } from 'claude-code/testing'
+
+import { sections, server, price, frac, shellDir } from './parse'
+
+const PANE = {
+  plugin: 'market7', component: 'Pane', requestId: 'market7',
+  props: { title: 'market7', isFocused: false, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
+
+const DESK = {
+  stocks: {
+    date: '2026-11-28', slot: 472, n_candidates: 31, n_promising: 17,
+    candidates: [{ ticker: 'HPE', name: 'Hewlett Packard', price: 42.76, fpe: 7.16, rel: 0.45, trend: [3, 6], buy: [11, 470.36], flags: [] }],
+    promising: [{ ticker: 'ADSK', name: 'Autodesk', price: 251.88, fpe: 17.7, rg: 17, trend: [6, 6], buy: [1, 251.88], flags: ['promising'] }],
+    positions: [{ ticker: 'NVDA', price: 150.49, fpe: 9.06, direction: '1', trend: [0, 6], flags: [], qty: 7, cost: 163.66, currency: 'USD', pnl_pct: -8.05 }],
+  },
+  crypto: {
+    date: '2026-11-28', n: 32, inside: [{ coin: 'QNT', price: 141, vote: 5, m1: -0.2, hi: -0.5, state: 'dedans', since: '2026-09-23', level: 105, gap: -0.25, mvrv: null }],
+    near: [{ coin: 'UNI', price: 4.72, vote: 2, m1: -0.27, hi: -0.54, state: 'dehors', since: '2026-11-01', level: 4.94, gap: 0.05, mvrv: null }],
+    btc: { coin: 'BTC', price: 59342.6, vote: 0, m1: -0.24, hi: -0.39, state: 'dehors', since: '2026-11-14', level: 73906, gap: 0.245, mvrv: { ratio: 1.13, zone: 'plutôt bas', pctile: 18 } },
+    portfolio: { worth: 1019.1, assets: [{ asset: 'USD', qty: 764.65, price: 1, value: 764.65, cash: true, vote: null, state: null }] },
+  },
+  server: { books: [{ name: 'écran seul', value: 20000, start: 20000, since: '2026-11-27', lines: 0, cash: 20000, pending: ['+HPE'], ref: 0, missed: 0 }],
+            plan: { tranches: 1, invested: 256.55, qty: 0.00428966, armed: false, pending: null } },
+}
+
+const SERVER_OUT = [
+  '@@@ ibkr-bot/data/valuation/shadow-screen/state.json', '{"started":"2026-11-27","cash":20000,"lines":[],"pending":[{"side":"BUY","ticker":"HPE"}],"missed_sessions":0}',
+  '@@@ ibkr-bot/data/valuation/shadow-screen/equity.csv', 'session,value_usd,cash_usd,n_lines,eurusd,ndx,spx,spx_ew,missed', '2026-11-27,20000,20000,0,1.1,1,1,100,0',
+  '@@@ kraken-bot/alert_state/btc_tranches.json', '{"tranches":[{"amount":256.55,"qty":0.00428966}],"armed":false,"pending":null}',
+].join('\n')
+
+test('the pane reads the three sources and draws every section, on every surface', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'market' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('process.run', (_, e) => {
+    const cmd = String(e.argv[2] ?? '')
+    const out = cmd.includes('run_valuation') ? JSON.stringify(DESK.stocks)
+      : cmd.includes('trend_screen') ? JSON.stringify(DESK.crypto) : SERVER_OUT
+    return { value: { exitCode: 0, stdout: out, stderr: '' } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'market', args: 'refresh' })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /HPE/ }))?.text).toContain('Hewlett Packard')
+    expect((await ui.find({ type: 'Text', text: /ADSK/ }))?.text).toContain('+17%')
+    expect((await ui.find({ type: 'Text', text: /NVDA/ }))?.text).toContain('-8%')
+    expect((await ui.find({ type: 'Text', text: /^BTC 59 343/ }))?.text).toContain('entrée > 73 906 (+25%)')
+    expect((await ui.find({ type: 'Text', text: /plan Bitcoin/ }))?.text).toContain('1/4 tranches')
+    expect(await ui.find({ type: 'Text', text: /ordres : \+HPE/ })).toBeTruthy()
+    await ui.unmount()
+  }
+})
+
+test('the server output is parsed into books and the plan', () => {
+  const text = [
+    '@@@ ibkr-bot/data/valuation/shadow/state.json', '{"started":"2026-11-27","cash":100,"lines":[1,2],"pending":[{"side":"BUY","ticker":"HPE"}],"missed_sessions":1}',
+    '@@@ ibkr-bot/data/valuation/shadow/equity.csv', 'session,value_usd,cash_usd,n_lines,eurusd,ndx,spx,spx_ew,missed', '2026-11-27,5000,100,2,1.1,1,1,100,0', '2026-12-04,5250,100,2,1.1,1,1,102,1',
+    '@@@ kraken-bot/alert_state/btc_tranches.json', '{"tranches":[{"amount":256,"qty":0.0043}],"armed":false,"pending":{"kind":"buy"}}',
+  ].join('\n')
+  expect(Object.keys(sections(text)).length).toBe(3)
+  const s = server(text)
+  expect(s.books[0].value).toBe(5250)
+  expect(s.books[0].pending).toEqual(['+HPE'])
+  expect(Math.round((s.books[0].ref ?? 0) * 100)).toBe(2)
+  expect(s.plan?.tranches).toBe(1)
+  expect(s.plan?.pending).toBe('buy')
+})
+
+test('formats and folder quoting', () => {
+  expect(price(59342.64)).toBe('59 343')
+  expect(price(0.01518)).toBe('0.0152')
+  expect(frac(0.245)).toBe('+25%')
+  expect(shellDir('~/ibkr-bot')).toBe('"$HOME/ibkr-bot"')
+  expect(shellDir('~/x"; rm -rf ~')).toBe(null)
+})
