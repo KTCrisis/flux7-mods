@@ -4,6 +4,7 @@
   "description": "The day's market reading in a pane: best stock candidates, crypto trend signals, and your positions, read from two local screens and a server, never trading",
   "license": "MIT",
   "types": "./types/index.d.ts",
+  "network": { "hosts": ["api.kraken.com", "query1.finance.yahoo.com"] },
   "userConfig": {
     "stocks_dir": {
       "type": "string",

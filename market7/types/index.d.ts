@@ -32,11 +32,17 @@ export type Book = { name: string; value: number; start: number; since: string; 
 export type Plan = { tranches: number; invested: number; qty: number; armed: boolean; pending: string | null }
 export type Server = { books: Book[]; plan: Plan | null }
 
+// Live quotes, read straight from the exchanges between two readings of the screens: Kraken's public ticker for
+// coins (every 20 s), Yahoo's quotes for stocks (every minute). `chg` is the change over the day in %, `at` the
+// quote's own time in milliseconds (a closed market keeps its last close).
+export type Quote = { price: number; chg: number | null; at: number }
+export type Live = { quotes: Record<string, Quote>; at: number; failed: string[] }
+
 export type Desk = { stocks: Stocks | null; crypto: Crypto | null; server: Server | null; errors: string[]; at: number; busy: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    market7: { desk: Shaped<Desk> }
+    market7: { desk: Shaped<Desk>; live: Shaped<Live> }
     // Read only: avatar7 owns it and says which face is on duty; the frame takes its color, as the other panes do.
     avatar7: { color: string }
   }

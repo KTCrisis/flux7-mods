@@ -1,7 +1,7 @@
 // Pure: what the server prints, turned into the pane's values; the formats the pane draws with.
 // No engine call here (the validator wants `$` in register.tsx only).
 
-import type { Book, Plan, Server } from '../types'
+import type { Book, Plan, Quote, Server } from '../types'
 
 // The server prints each file after a line `@@@ <path>`; a missing file prints nothing after its marker.
 export const sections = (text: string): Record<string, string> => {
@@ -157,4 +157,35 @@ export const chart = (series: readonly number[], cells: number, rows: number, le
       isLevel: row.map((v, c) => v === 0 && (lvl[r]?.[c] ?? 0) !== 0),
     })),
   }
+}
+
+// ── Live quotes ──────────────────────────────────────────────────
+
+
+// Kraken names Bitcoin XBT and prefixes its oldest assets: BTC/USD answers as XXBTZUSD, SOL/USD as SOLUSD.
+export const krakenPair = (coin: string): string => `${coin === 'BTC' ? 'XBT' : coin}USD`
+export const krakenQuote = (coin: string, text: string, now: number): Quote | null => {
+  let body: any
+  try { body = JSON.parse(text) } catch { return null }
+  if (!body || (body.error ?? []).length || !body.result) return null
+  const k = coin === 'BTC' ? 'XBT' : coin
+  const t = body.result[`${k}USD`] ?? body.result[`X${k}ZUSD`] ?? Object.values(body.result)[0]
+  const last = Number(t?.c?.[0]), open = Number(t?.o)
+  if (!Number.isFinite(last) || last <= 0) return null
+  return { price: last, chg: Number.isFinite(open) && open > 0 ? (last / open - 1) * 100 : null, at: now }
+}
+
+// Yahoo's spark answer: one quote per symbol found, the market's own time.
+export const yahooQuotes = (text: string): Record<string, Quote> => {
+  let body: any
+  try { body = JSON.parse(text) } catch { return {} }
+  const out: Record<string, Quote> = {}
+  for (const r of body?.spark?.result ?? []) {
+    const m = r?.response?.[0]?.meta
+    const price = Number(m?.regularMarketPrice)
+    if (!r?.symbol || !Number.isFinite(price)) continue
+    const chg = Number(m?.regularMarketChangePercent)
+    out[String(r.symbol)] = { price, chg: Number.isFinite(chg) ? chg : null, at: Number(m?.regularMarketTime ?? 0) * 1000 }
+  }
+  return out
 }

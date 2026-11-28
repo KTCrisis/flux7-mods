@@ -7,8 +7,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { Coin, Crypto, Desk, Pick, Position, Stocks } from '../types'
-import { chart, clock, fixed, frac, lpad, money, pad, pct, price, remoteCommand, server, shellDir, spark } from './parse'
+import type { Coin, Crypto, Desk, Live, Pick, Position, Quote, Stocks } from '../types'
+import { chart, clock, fixed, frac, krakenPair, krakenQuote, lpad, money, pad, pct, price, remoteCommand, server, shellDir, spark, yahooQuotes } from './parse'
 
 const PANE = 'market7'
 const EMPTY: Desk = { stocks: null, crypto: null, server: null, errors: [], at: 0, busy: false }
@@ -17,10 +17,61 @@ const desk = atom({ plugin: 'market7', key: 'desk' } as const, EMPTY, { shape: '
 
 type Options = { stocks_dir: string; crypto_dir: string; server_env: string; refresh_minutes: number }
 
+const NO_QUOTES: Live = { quotes: {}, at: 0, failed: [] }
+const live = atom({ plugin: 'market7', key: 'live' } as const, NO_QUOTES, { shape: 'live-1' })
+const CRYPTO_MS = 20_000
+const STOCKS_MS = 60_000
+
 let tick: { cancel: () => void } | undefined
+let quick: { cancel: () => void } | undefined
+let slow: { cancel: () => void } | undefined
 let loading = false
+let quoting = false
 
 // ── Reading the sources ──────────────────────────────────────────
+
+// What is worth a live quote: the coins held or near a signal, the stocks shown.
+const coinsToQuote = (d: Desk): string[] => [...new Set(['BTC',
+  ...(d.crypto?.portfolio?.assets ?? []).filter(a => !a.cash).map(a => a.asset),
+  ...(d.crypto?.inside ?? []).map(c => c.coin), ...(d.crypto?.near ?? []).slice(0, 3).map(c => c.coin)])]
+const stocksToQuote = (d: Desk): string[] => [...new Set([
+  ...(d.stocks?.positions ?? []).map(p => p.ticker), ...(d.stocks?.candidates ?? []).slice(0, 6).map(p => p.ticker),
+  ...(d.stocks?.promising ?? []).slice(0, 6).map(p => p.ticker)])]
+
+async function quoteCoins($: Engine): Promise<void> {
+  const d = await read($, desk)
+  const now = Date.now()
+  const got = await Promise.all(coinsToQuote(d).map(async c => {
+    try {
+      const r = await $.http.fetch(`https://api.kraken.com/0/public/Ticker?pair=${krakenPair(c)}`)
+      return [c, r.ok ? krakenQuote(c, r.text, now) : null] as const
+    } catch { return [c, null] as const }
+  }))
+  await update($, live, l => ({
+    quotes: { ...l.quotes, ...Object.fromEntries(got.filter(([, q]) => q !== null)) as Record<string, Quote> },
+    at: now, failed: got.filter(([, q]) => q === null).map(([c]) => c),
+  }))
+}
+
+async function quoteStocks($: Engine): Promise<void> {
+  const tickers = stocksToQuote(await read($, desk))
+  if (tickers.length === 0) return
+  try {
+    const r = await $.http.fetch(`https://query1.finance.yahoo.com/v7/finance/spark?symbols=${tickers.map(encodeURIComponent).join(',')}&range=1d&interval=1d`)
+    if (!r.ok) return
+    const q = yahooQuotes(r.text)
+    await update($, live, l => ({ ...l, quotes: { ...l.quotes, ...q } }))
+  } catch { /* the screens' prices stay */ }
+}
+
+async function quoteAll($: Engine, which: 'coins' | 'stocks' | 'both'): Promise<void> {
+  if (quoting) return
+  quoting = true
+  try {
+    if (which !== 'stocks') await quoteCoins($)
+    if (which !== 'coins') await quoteStocks($)
+  } finally { quoting = false }
+}
 
 async function runJson($: Engine, script: string, timeoutMs: number): Promise<unknown> {
   const r = await $.process.run(['sh', '-c', script], { timeoutMs })
@@ -57,14 +108,21 @@ async function load($: Engine, o: Options): Promise<void> {
 
 const watch = ($: Engine, o: Options): void => {
   if (tick === undefined) tick = $.clock.every(Math.max(5, o.refresh_minutes) * 60_000, () => void load($, o))
+  if (quick === undefined) quick = $.clock.every(CRYPTO_MS, () => void quoteAll($, 'coins'))
+  if (slow === undefined) slow = $.clock.every(STOCKS_MS, () => void quoteAll($, 'stocks'))
 }
-const rest = (): void => { tick?.cancel(); tick = undefined }
+const rest = (): void => {
+  tick?.cancel(); tick = undefined
+  quick?.cancel(); quick = undefined
+  slow?.cancel(); slow = undefined
+}
 
 async function show($: Engine, o: Options, force: boolean): Promise<void> {
   await $.ui.open({ id: PANE, title: 'market7', rows: 40 })
   watch($, o)
   const d = await read($, desk)
   if (force || Date.now() - d.at > Math.max(5, o.refresh_minutes) * 60_000) await load($, o)
+  await quoteAll($, 'both')
 }
 
 // ── Drawing ──────────────────────────────────────────────────────
@@ -79,6 +137,7 @@ const NEON_AMBER = '#ffb000'
 const NEON_CYAN = '#00e5ff'
 const tint = { plugin: 'avatar7', key: 'color' } as const
 
+const pct1 = (x: number | null) => (x === null ? '-' : `${x >= 0 ? '+' : ''}${x.toFixed(1)}%`)
 const trendColor = (up: number | undefined, n: number | undefined) =>
   !n ? WHITE : up! * 2 > n ? NEON_GREEN : up! * 2 < n ? NEON_RED : NEON_AMBER
 const signColor = (x: number | null | undefined) => (x === null || x === undefined ? WHITE : x >= 0 ? NEON_GREEN : NEON_RED)
@@ -89,14 +148,43 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     watch($, o)                       // after a reload the pane is still open and the timer is gone
-    const d = await read($, desk)
+    const d0 = await read($, desk)
+    const q = await read($, live)
+    const now = Date.now()
+    // A live quote replaces the screen's price where there is one; the day's change comes with it.
+    const lp = <X extends { ticker?: string; coin?: string; price?: number | null }>(x: X): X => {
+      const k = x.ticker ?? x.coin ?? ''
+      return q.quotes[k] ? { ...x, price: q.quotes[k]!.price } : x
+    }
+    const d: Desk = {
+      ...d0,
+      stocks: d0.stocks && {
+        ...d0.stocks, candidates: d0.stocks.candidates.map(lp), promising: d0.stocks.promising.map(lp),
+        positions: d0.stocks.positions.map(p => {
+          const x = lp(p)
+          return { ...x, pnl_pct: x.price ? (x.price / p.cost - 1) * 100 : p.pnl_pct }
+        }),
+      },
+      crypto: d0.crypto && {
+        ...d0.crypto, btc: d0.crypto.btc && lp(d0.crypto.btc),
+        portfolio: d0.crypto.portfolio && (() => {
+          const assets = d0.crypto!.portfolio!.assets.map(a => {
+            const live1 = a.cash ? undefined : q.quotes[a.asset]
+            return live1 ? { ...a, price: live1.price, value: a.qty * live1.price } : a
+          })
+          return { worth: assets.reduce((t, a) => t + a.value, 0), assets }
+        })(),
+      },
+    }
+    const chg = (k: string) => q.quotes[k]?.chg ?? null
+    const fresh = (k: string) => (q.quotes[k] ? now - q.quotes[k]!.at < 20 * 60_000 : false)
     const { value: color } = await $.state.get(tint)
     const accent = typeof color === 'string' && color !== '' ? color : NEON_CYAN
     const rows = e.props.scroll?.bodyRows ?? 40
     const inner = Math.max(40, (e.props.bodyColumns ?? 80) - 4)
     // a row: ticker 7, name, price 9, PER 6, one figure 6, trend 5, curve, purchase 10
-    const curveCells = inner >= 90 ? 16 : inner >= 70 ? 10 : 0
-    const name = Math.max(0, Math.min(24, inner - 43 - curveCells - (curveCells ? 1 : 0)))
+    const curveCells = inner >= 96 ? 16 : inner >= 76 ? 10 : 0
+    const name = Math.max(0, Math.min(24, inner - 50 - curveCells - (curveCells ? 1 : 0)))
     const T = (p: { children?: string; color?: string; bold?: boolean; dim?: boolean; k?: string }) =>
       <Text key={p.k} backgroundColor={BLACK} color={p.color ?? WHITE} bold={p.bold} dimColor={p.dim} wrap="truncate-end">{p.children}</Text>
     const gap = (k: string) => <Text key={k} backgroundColor={BLACK}> </Text>
@@ -105,7 +193,9 @@ export const register: Register = (on, options) => {
     const pick = (m: Pick, figure: string, key: string) => (
       <Text key={key} backgroundColor={BLACK} wrap="truncate-end">
         <Text color={accent}>{pad(m.ticker, 7)}</Text>
-        <Text color={WHITE}>{name ? pad(m.name ?? '', name) + ' ' : ''}{lpad(price(m.price), 9)} {lpad(fixed(m.fpe), 6)} {figure} </Text>
+        <Text color={WHITE}>{name ? pad(m.name ?? '', name) + ' ' : ''}{lpad(price(m.price), 9)}</Text>
+        <Text color={signColor(chg(m.ticker))}>{` ${lpad(chg(m.ticker) === null ? '' : pct1(chg(m.ticker)), 6)}`}</Text>
+        <Text color={WHITE}>{` ${lpad(fixed(m.fpe), 6)} ${figure} `}</Text>
         <Text color={trendColor(m.trend?.[0], m.trend?.[1])}>{m.trend ? `${m.trend[0]}/${m.trend[1]}` : '  - '}</Text>
         {curveCells > 0 && <Text color={trendColor(m.trend?.[0], m.trend?.[1])}>{` ${pad(spark(m.spark, curveCells), curveCells)}`}</Text>}
         {m.buy ? <Text dimColor>{`  ${m.buy[0]}=${Math.round(m.buy[1])}$`}</Text> : m.buy === null ? null : <Text color={NEON_RED}>{'  trop cher'}</Text>}
@@ -114,8 +204,10 @@ export const register: Register = (on, options) => {
     const position = (p: Position, key: string) => (
       <Text key={key} backgroundColor={BLACK} wrap="truncate-end">
         <Text color={accent}>{pad(p.ticker, 8)}</Text>
-        <Text color={WHITE}>{lpad(price(p.price), 9)} </Text>
-        <Text color={signColor(p.pnl_pct)}>{lpad(pct(p.pnl_pct), 5)}</Text>
+        <Text color={WHITE}>{lpad(price(p.price), 9)}</Text>
+        <Text color={signColor(chg(p.ticker))}>{` ${lpad(chg(p.ticker) === null ? '' : pct1(chg(p.ticker)), 6)}`}</Text>
+        <Text dimColor>{fresh(p.ticker) ? ' ●' : '  '}</Text>
+        <Text color={signColor(p.pnl_pct)}>{` ${lpad(pct(p.pnl_pct), 5)}`}</Text>
         <Text color={WHITE}>{`  PER ${lpad(fixed(p.fpe), 5)}  dir ${p.direction || '-'}  `}</Text>
         <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{p.trend ? `${p.trend[0]}/${p.trend[1]}` : '  - '}</Text>
         <Text color={trendColor(p.trend?.[0], p.trend?.[1])}>{`  ${spark(p.spark, Math.max(8, Math.min(30, inner - 46)))}`}</Text>
@@ -130,14 +222,16 @@ export const register: Register = (on, options) => {
     const used = 24 + (s ? s.positions.length + Math.min(6, s.candidates.length) + Math.min(6, s.promising.length) : 0) + (v?.books.length ?? 0)
     const chartRows = Math.max(3, Math.min(8, rows - used))
     const levels = [btc?.level, avg].filter((x): x is number => typeof x === 'number')
-    const btcChart = btc?.spark && btc.spark.length > 1 ? chart(btc.spark, Math.max(20, inner - 12), chartRows, levels) : null
+    const series = btc?.spark && q.quotes.BTC ? [...btc.spark.slice(0, -1), q.quotes.BTC.price] : btc?.spark
+    const btcChart = series && series.length > 1 ? chart(series, Math.max(20, inner - 12), chartRows, levels) : null
 
     return (
       <Box flexDirection="column" width="100%" height={rows > 0 ? rows : undefined} backgroundColor={BLACK}>
         <Box flexDirection="column" borderStyle="round" borderColor={accent} paddingX={1} backgroundColor={BLACK}>
           <Text backgroundColor={BLACK} wrap="truncate-end">
             <Text bold color={accent}>{'MARKET7'}</Text>
-            <Text dimColor>{`  ${d.at === 0 ? 'jamais lu' : `lu à ${clock(d.at)}`}`}</Text>
+            <Text dimColor>{`  écrans ${d.at === 0 ? 'jamais lus' : `lus à ${clock(d.at)}`}`}</Text>
+            {q.at > 0 && <Text color={NEON_GREEN}>{`  ● cours en direct ${clock(q.at)}`}</Text>}
             {d.busy && <Text color={NEON_AMBER}>{'  lecture…'}</Text>}
             <Text dimColor>{'  ·  /market refresh'}</Text>
           </Text>
@@ -146,9 +240,9 @@ export const register: Register = (on, options) => {
           {gap('g1')}
           {head(`▌ACTIONS${s ? `  ${s.n_candidates} sous-cotées · ${s.n_promising} prometteuses` : ''}`, 'h1')}
           {!s && <T k="s0" dim>{d.busy ? 'lecture de l’écran de valorisation…' : 'pas de lecture'}</T>}
-          {s && <T k="s1" dim>{`${pad('', 7)}${name ? pad('sous-cotées', name) + ' ' : ''}${lpad('cours', 9)} ${lpad('PER', 6)} ${lpad('/sect', 5)} trend${curveCells ? ' ' + pad('120 j', curveCells) : ''}  achat`}</T>}
+          {s && <T k="s1" dim>{`${pad('', 7)}${name ? pad('sous-cotées', name) + ' ' : ''}${lpad('cours', 9)} ${lpad('jour', 6)} ${lpad('PER', 6)} ${lpad('/sect', 5)} trend${curveCells ? ' ' + pad('120 j', curveCells) : ''}  achat`}</T>}
           {s?.candidates.slice(0, 6).map((m, i) => pick(m, lpad(fixed(m.rel, 2), 5), `c${i}`))}
-          {s && <T k="s2" dim>{`${pad('', 7)}${name ? pad('prometteuses', name) + ' ' : ''}${lpad('cours', 9)} ${lpad('PER', 6)} ${lpad('crois', 5)} trend${curveCells ? ' ' + pad('120 j', curveCells) : ''}  achat`}</T>}
+          {s && <T k="s2" dim>{`${pad('', 7)}${name ? pad('prometteuses', name) + ' ' : ''}${lpad('cours', 9)} ${lpad('jour', 6)} ${lpad('PER', 6)} ${lpad('crois', 5)} trend${curveCells ? ' ' + pad('120 j', curveCells) : ''}  achat`}</T>}
           {s?.promising.slice(0, 6).map((m, i) => pick(m, lpad(pct(m.rg), 5), `g${i}`))}
           {s && <T k="s3" dim>{'mes positions'}</T>}
           {s?.positions.map((p, i) => position(p, `p${i}`))}
@@ -173,6 +267,7 @@ export const register: Register = (on, options) => {
             <Text backgroundColor={BLACK} wrap="truncate-end">
               <Text bold color={accent}>{'BTC '}</Text>
               <Text bold color={WHITE}>{`${price(btc.price)} $  `}</Text>
+              {chg('BTC') !== null && <Text color={signColor(chg('BTC'))}>{`${pct1(chg('BTC'))} jour  `}</Text>}
               <Text color={signColor(btc.m1)}>{`${frac(btc.m1)} sur 30 j  `}</Text>
               <Text color={trendColor(btc.vote, 6)}>{`trend ${btc.vote}/6  `}</Text>
               <Text color={WHITE}>{`revient ${fixed(btc.mvrv?.ratio, 2)} ${btc.mvrv?.zone ?? ''}`}</Text>

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { chart, sections, server, price, frac, shellDir, spark } from './parse'
+import { chart, frac, krakenPair, krakenQuote, price, sections, server, shellDir, spark, yahooQuotes } from './parse'
 
 const PANE = {
   plugin: 'market7', component: 'Pane', requestId: 'market7',
@@ -35,6 +35,12 @@ test('the pane reads the three sources and draws every section, on every surface
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('http.fetch', (_, e) => {
+    const url = String(e.url)
+    const text = url.includes('kraken') ? JSON.stringify({ error: [], result: { XXBTZUSD: { c: ['60000.0', '1'], o: '59000.0' } } })
+      : JSON.stringify({ spark: { result: [{ symbol: 'NVDA', response: [{ meta: { regularMarketPrice: 152, regularMarketChangePercent: 1.2, regularMarketTime: 1795802400 } }] }] } })
+    return { value: { ok: true, status: 200, text, headers: {} } }
+  })
   on('process.run', (_, e) => {
     const cmd = String(e.argv[2] ?? '')
     const out = cmd.includes('run_valuation') ? JSON.stringify(DESK.stocks)
@@ -47,8 +53,10 @@ test('the pane reads the three sources and draws every section, on every surface
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /HPE/ }))?.text).toContain('Hewlett Packard')
     expect((await ui.find({ type: 'Text', text: /ADSK/ }))?.text).toContain('+17%')
-    expect((await ui.find({ type: 'Text', text: /NVDA/ }))?.text).toContain('-8%')
-    expect((await ui.find({ type: 'Text', text: /^BTC 59 343/ }))?.text).toContain('trend 0/6')
+    expect((await ui.find({ type: 'Text', text: /NVDA/ }))?.text).toContain('152.00')
+    expect((await ui.find({ type: 'Text', text: /NVDA/ }))?.text).toContain('+1.2%')
+    expect((await ui.find({ type: 'Text', text: /^BTC 60 000/ }))?.text).toContain('trend 0/6')
+    expect(await ui.find({ type: 'Text', text: /cours en direct/ })).toBeTruthy()
     expect((await ui.find({ type: 'Text', text: /entrée au-dessus de/ }))?.text).toContain('73 906 (+25%)')
     expect((await ui.find({ type: 'Text', text: /^tranches/ }))?.text).toContain('■□□□ 1/4')
     expect(await ui.find({ type: 'Text', text: /ordres \+HPE/ })).toBeTruthy()
@@ -90,4 +98,15 @@ test('curves: blocks follow the series, braille draws the line and the levels', 
   expect(c.lines.length).toBe(2)
   expect(c.lines.every(l => [...l.text].length === 4)).toBe(true)
   expect(c.lines.some(l => l.isLevel.some(Boolean))).toBe(true)        // the level shows where the line is not
+})
+
+
+test('live quotes: Kraken and Yahoo answers', () => {
+  expect(krakenPair('BTC')).toBe('XBTUSD')
+  const k = krakenQuote('BTC', JSON.stringify({ error: [], result: { XXBTZUSD: { c: ['60000.0', '1'], o: '59000.0' } } }), 1)
+  expect(k?.price).toBe(60000)
+  expect(Math.round((k?.chg ?? 0) * 10)).toBe(17)
+  expect(krakenQuote('XYZ', JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), 1)).toBe(null)
+  const y = yahooQuotes(JSON.stringify({ spark: { result: [{ symbol: 'HPE', response: [{ meta: { regularMarketPrice: 42.76, regularMarketChangePercent: 4.75, regularMarketTime: 10 } }] }] } }))
+  expect(y.HPE).toEqual({ price: 42.76, chg: 4.75, at: 10000 })
 })
