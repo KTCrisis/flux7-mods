@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { chart, frac, krakenPair, krakenQuote, price, sections, server, shellDir, spark, yahooQuotes } from './parse'
 
@@ -33,7 +33,7 @@ const SERVER_OUT = [
 test('the pane reads the three sources and draws every section, on every surface', async ($, on) => {
   on('command.register', () => ({ value: { command: 'market' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('clock.every', () => ({ value: undefined }))
+  mock.clock(on)           // waits are held: a request's time limit never fires during the test
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('http.fetch', (_, e) => {
     const url = String(e.url)

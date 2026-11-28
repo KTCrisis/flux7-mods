@@ -26,7 +26,17 @@ let tick: { cancel: () => void } | undefined
 let quick: { cancel: () => void } | undefined
 let slow: { cancel: () => void } | undefined
 let loading = false
-let quoting = false
+let coinsBusy = false
+let stocksBusy = false
+let lastQuoteError = ''
+let lastPane = ''          // what the last drawing saw: width, rows, chart rows
+const runs = { coins: 0, stocks: 0 }
+const FETCH_MS = 8_000
+
+// A request that does not answer within `ms` counts as failed: one silent server must not hold every later reading.
+async function within<T>($: Engine, work: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([work, $.clock.sleep(ms).then((): T => { throw new Error(`${what}: pas de réponse en ${ms / 1000} s`) })])
+}
 
 // ── Reading the sources ──────────────────────────────────────────
 
@@ -43,9 +53,10 @@ async function quoteCoins($: Engine): Promise<void> {
   const now = Date.now()
   const got = await Promise.all(coinsToQuote(d).map(async c => {
     try {
-      const r = await $.http.fetch(`https://api.kraken.com/0/public/Ticker?pair=${krakenPair(c)}`)
+      const r = await within($, $.http.fetch(`https://api.kraken.com/0/public/Ticker?pair=${krakenPair(c)}`), FETCH_MS, `kraken ${c}`)
+      if (!r.ok) lastQuoteError = `kraken ${c}: HTTP ${r.status}`
       return [c, r.ok ? krakenQuote(c, r.text, now) : null] as const
-    } catch { return [c, null] as const }
+    } catch (e) { lastQuoteError = `kraken ${c}: ${String((e as Error)?.message ?? e).slice(0, 120)}`; return [c, null] as const }
   }))
   await update($, live, l => ({
     quotes: { ...l.quotes, ...Object.fromEntries(got.filter(([, q]) => q !== null)) as Record<string, Quote> },
@@ -57,20 +68,26 @@ async function quoteStocks($: Engine): Promise<void> {
   const tickers = stocksToQuote(await read($, desk))
   if (tickers.length === 0) return
   try {
-    const r = await $.http.fetch(`https://query1.finance.yahoo.com/v7/finance/spark?symbols=${tickers.map(encodeURIComponent).join(',')}&range=1d&interval=1d`)
-    if (!r.ok) return
+    const r = await within($, $.http.fetch(`https://query1.finance.yahoo.com/v7/finance/spark?symbols=${tickers.map(encodeURIComponent).join(',')}&range=1d&interval=1d`), FETCH_MS, 'yahoo')
+    if (!r.ok) { lastQuoteError = `yahoo: HTTP ${r.status}`; return }
     const q = yahooQuotes(r.text)
     await update($, live, l => ({ ...l, quotes: { ...l.quotes, ...q } }))
-  } catch { /* the screens' prices stay */ }
+  } catch (e) { lastQuoteError = `yahoo: ${String((e as Error)?.message ?? e).slice(0, 120)}` }
 }
 
 async function quoteAll($: Engine, which: 'coins' | 'stocks' | 'both'): Promise<void> {
-  if (quoting) return
-  quoting = true
-  try {
-    if (which !== 'stocks') await quoteCoins($)
-    if (which !== 'coins') await quoteStocks($)
-  } finally { quoting = false }
+  const jobs: Promise<void>[] = []
+  if (which !== 'stocks' && !coinsBusy) {
+    coinsBusy = true
+    runs.coins += 1
+    jobs.push(quoteCoins($).finally(() => { coinsBusy = false }))
+  }
+  if (which !== 'coins' && !stocksBusy) {
+    stocksBusy = true
+    runs.stocks += 1
+    jobs.push(quoteStocks($).finally(() => { stocksBusy = false }))
+  }
+  await Promise.all(jobs)
 }
 
 async function runJson($: Engine, script: string, timeoutMs: number): Promise<unknown> {
@@ -137,6 +154,17 @@ const NEON_AMBER = '#ffb000'
 const NEON_CYAN = '#00e5ff'
 const tint = { plugin: 'avatar7', key: 'color' } as const
 
+// Consecutive cells of one color as one run: a few Texts per line rather than one per character.
+const colorRuns = (text: string, isLevel: boolean[]): { text: string; isLevel: boolean }[] => {
+  const out: { text: string; isLevel: boolean }[] = []
+  ;[...text].forEach((ch, i) => {
+    const lv = isLevel[i] ?? false
+    const last = out[out.length - 1]
+    if (last && last.isLevel === lv) last.text += ch
+    else out.push({ text: ch, isLevel: lv })
+  })
+  return out
+}
 const pct1 = (x: number | null) => (x === null ? '-' : `${x >= 0 ? '+' : ''}${x.toFixed(1)}%`)
 const trendColor = (up: number | undefined, n: number | undefined) =>
   !n ? WHITE : up! * 2 > n ? NEON_GREEN : up! * 2 < n ? NEON_RED : NEON_AMBER
@@ -224,6 +252,7 @@ export const register: Register = (on, options) => {
     const levels = [btc?.level, avg].filter((x): x is number => typeof x === 'number')
     const series = btc?.spark && q.quotes.BTC ? [...btc.spark.slice(0, -1), q.quotes.BTC.price] : btc?.spark
     const btcChart = series && series.length > 1 ? chart(series, Math.max(20, inner - 12), chartRows, levels) : null
+    lastPane = `${e.props.bodyColumns ?? '?'} colonnes x ${rows} lignes, courbe ${btcChart ? `${btcChart.lines.length} lignes` : 'absente'}`
 
     return (
       <Box flexDirection="column" width="100%" height={rows > 0 ? rows : undefined} backgroundColor={BLACK}>
@@ -275,8 +304,8 @@ export const register: Register = (on, options) => {
           )}
           {btcChart?.lines.map((l, r) => (
             <Text key={`ch${r}`} backgroundColor={BLACK} wrap="truncate-end">
-              {[...l.text].map((ch, i) => (
-                <Text key={String(i)} color={l.isLevel[i] ? NEON_AMBER : trendColor(btc?.vote, 6)}>{ch}</Text>
+              {colorRuns(l.text, l.isLevel).map((run, i) => (
+                <Text key={String(i)} color={run.isLevel ? NEON_AMBER : trendColor(btc?.vote, 6)}>{run.text}</Text>
               ))}
               <Text dimColor>{r === 0 ? `  ${price(btcChart.hi)}` : r === btcChart.lines.length - 1 ? `  ${price(btcChart.lo)}` : ''}</Text>
             </Text>
@@ -342,6 +371,20 @@ export const register: Register = (on, options) => {
       rest()
       await $.ui.close({ id: PANE })
       return { text: 'market7: pane closed (/market opens it again).' }
+    }
+    if (args === 'debug') {
+      const d = await read($, desk), q = await read($, live)
+      const btc = d.crypto?.btc
+      return { text: [
+        `market7 debug`,
+        `écrans lus : ${d.at ? new Date(d.at).toISOString() : 'jamais'}${d.busy ? ' (lecture en cours)' : ''}; erreurs : ${d.errors.join(' | ') || 'aucune'}`,
+        `actions : ${d.stocks ? `${d.stocks.candidates.length} candidates, ${d.stocks.positions.length} positions` : 'absentes'}`,
+        `crypto : ${d.crypto ? `${d.crypto.n} lues, btc ${btc ? `prix ${btc.price}, courbe ${btc.spark?.length ?? 0} points` : 'absent'}` : 'absente'}`,
+        `serveur : ${d.server ? `${d.server.books.length} livres, plan ${d.server.plan ? 'lu' : 'absent'}` : 'absent'}`,
+        `cours en direct : ${runs.coins} lectures crypto, ${runs.stocks} actions${coinsBusy ? ' (crypto en cours)' : ''}${stocksBusy ? ' (actions en cours)' : ''}, dernière ${q.at ? new Date(q.at).toISOString() : 'jamais'}, ${Object.keys(q.quotes).length} cotes (${Object.entries(q.quotes).slice(0, 6).map(([k, v]) => `${k} ${v.price}`).join(', ')}), échecs ${q.failed.join(' ') || 'aucun'}, dernière erreur ${lastQuoteError || 'aucune'}`,
+        `minuteries : écrans ${tick ? 'oui' : 'non'}, crypto ${quick ? 'oui' : 'non'}, actions ${slow ? 'oui' : 'non'}`,
+        `panneau : ${lastPane || 'jamais dessiné'}`,
+      ].join('\n') }
     }
     if (args !== '' && args !== 'refresh') return { text: 'market7: /market opens the pane, /market refresh reads again, /market off closes it.' }
     void show($, o, args === 'refresh')
