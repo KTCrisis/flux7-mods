@@ -107,6 +107,18 @@ test('a song plays from the cache through one VLC that never loops, and the sess
   expect(killVlcArgv[2]).toContain('taskkill.exe')
 })
 
+test('on a Linux host the same commands reach a native VLC: its own binary, plain paths, plain curl, the port read by ss', () => {
+  const script = startArgv('DRFHklnN-SM')[2]
+  // vlc.exe when it is there, else the vlc on the PATH, without the Windows-only flag.
+  expect(script).toContain('[ -x "$V" ] || { V=vlc; Q=; }')
+  expect(script).toContain('wslpath -w "$f" 2>/dev/null || printf %s "$f"')
+  // The script still runs inside single quotes.
+  expect(script.split("'").length).toBe(3)
+  expect(volumeArgv(70)[2]).toContain('c=curl; o=/dev/null')
+  expect(pauseArgv(true)).toContain('sh')
+  expect(killVlcArgv[2]).toContain('ss -ltnpH "sport = :18797"')
+})
+
 test('Haiku saying none lets the prompt through', async ($, on) => {
   const { argv } = engine(on, '{"action":"none"}')
   const r = await $.prompt.submit(typed('joue ce motif dans Renoise'))

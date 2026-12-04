@@ -111,10 +111,17 @@ starts at whatever level Windows kept for it.
 
 ## Requirements
 
-WSL with Windows interop, `yt-dlp` on the path, VLC at
-`C:\Program Files\VideoLAN\VLC`. VLC rather than `ffplay` on WSLg's
-PulseAudio: that server stalls after a sleep (it takes audio at a tenth of
-real time and nothing comes out) until `wsl --shutdown`.
+`yt-dlp` on the path, and one of two hosts:
+
+- WSL with Windows interop, VLC at `C:\Program Files\VideoLAN\VLC`. VLC
+  rather than `ffplay` on WSLg's PulseAudio: that server stalls after a sleep
+  (it takes audio at a tenth of real time and nothing comes out) until
+  `wsl --shutdown`.
+- A Linux host with `vlc` on the path and its HTTP interface, which is a Lua
+  plugin (on Arch: `vlc-cli`, `vlc-plugin-lua`, `vlc-plugins-base`; no Qt
+  interface needed), plus `ss` and `curl`.
+
+The Windows VLC is used when it is there, the native one otherwise.
 
 ## Limits
 
