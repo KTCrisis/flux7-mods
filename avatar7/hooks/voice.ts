@@ -1,6 +1,11 @@
 // The voice: a line synthesized by Piper (or spoken by SAPI when Piper is
 // missing), and a WAV played on the host. Pure: argv only; register.tsx runs
 // them, since the engine follows $ into nothing imported.
+//
+// Two hosts: Windows under WSL (PowerShell and SAPI play, and stand in for a
+// missing Piper) and plain Linux (PipeWire or PulseAudio plays; without Piper
+// the line is typed and nobody speaks it). The host is told apart in the
+// shell, by whether powershell.exe is there.
 
 import type { Persona } from './speech'
 
@@ -25,13 +30,15 @@ export const speakScript = (who: { voice: string; rate: number; pitch?: number }
 // unless custom/<id>.fx holds one): voices one keeps out of the repo.
 // Synthesis and playback are two runs so the line can be typed with the voice:
 // this one prints the WAV's path and its length in seconds, or speaks through
-// SAPI itself and prints nothing when Piper is missing.
+// SAPI itself and prints nothing when Piper is missing. `sapi` is that
+// fallback: silent, and still a success, where there is no PowerShell.
 export const PIPER = '$HOME/.local/share/piper'
 export const synthArgv = (id: string, who: Persona, vol: number): string[] => [
   'bash',
   '-c',
   [
     't=$(cat)',
+    `sapi() { [ -x "${POWERSHELL}" ] || return 0; printf %s "$t" | "${POWERSHELL}" -NoProfile -Command "$1"; }`,
     `m="${PIPER}/voices/$1.onnx"`,
     `c="${PIPER}/custom/$6"`,
     'if [ -n "$6" ] && [ -f "$c.onnx" ]; then m="$c.onnx"; set -- "$c" "$2" 1 "$4" "$(cat "$c.fx" 2>/dev/null)" "$6" ""; fi',
@@ -43,7 +50,7 @@ export const synthArgv = (id: string, who: Persona, vol: number): string[] => [
     '  v="$2"; command -v ffmpeg >/dev/null && v=1',
     // $7: a speaker of a multi-speaker model (vctk, libritts_r), by its id.
     // A Piper that fails speaks through SAPI, as a missing one does.
-    `  printf %s "$t" | "${PIPER}/.venv/bin/python" -m piper -m "$m" \${7:+-s "$7"} -f "$w" --volume "$v" --length-scale "$3" 2>/dev/null || { printf %s "$t" | "${POWERSHELL}" -NoProfile -Command "$4"; exit 0; }`,
+    `  printf %s "$t" | "${PIPER}/.venv/bin/python" -m piper -m "$m" \${7:+-s "$7"} -f "$w" --volume "$v" --length-scale "$3" 2>/dev/null || { sapi "$4"; exit 0; }`,
     // The persona's ffmpeg filter (pitch, metal, glitch), skipped without ffmpeg.
     '  if [ -n "$5" ] && command -v ffmpeg >/dev/null; then',
     '    f=$(mktemp --suffix=.wav)',
@@ -56,7 +63,7 @@ export const synthArgv = (id: string, who: Persona, vol: number): string[] => [
     '  fi',
     `  "${PIPER}/.venv/bin/python" -c 'import sys, wave; w = wave.open(sys.argv[1]); print(sys.argv[1]); print(w.getnframes() / w.getframerate())' "$w" && keep=1`,
     'else',
-    `  printf %s "$t" | "${POWERSHELL}" -NoProfile -Command "$4"`,
+    '  sapi "$4"',
     'fi',
   ].join('\n'),
   'avatar7-speak',
@@ -69,13 +76,20 @@ export const synthArgv = (id: string, who: Persona, vol: number): string[] => [
   who.piper?.speaker === undefined ? '' : String(who.piper.speaker),
 ]
 
-// SAPI plays the WAV on the host: SoundPlayer on a \\wsl.localhost path can
-// fall silent (returns at once, no error) while SAPI still reads it. The
+// SAPI plays the WAV on a Windows host: SoundPlayer on a \\wsl.localhost path
+// can fall silent (returns at once, no error) while SAPI still reads it. The
 // relay, when this session holds it, takes the WAV instead (relay.ts).
 export const SAPI_PLAY = `"${POWERSHELL}" -NoProfile -Command "\\$v=New-Object -ComObject SAPI.SpVoice; \\$s=New-Object -ComObject SAPI.SpFileStream; \\$s.Open('$(wslpath -w "$1")'); [void]\\$v.SpeakStream(\\$s); \\$s.Close()"`
 
+// On a Linux host the sound server plays it: PipeWire's own player first,
+// PulseAudio's next, ffplay as the last one a machine with ffmpeg still has.
+export const LINUX_PLAY = 'pw-play "$1" 2>/dev/null || paplay "$1" 2>/dev/null || ffplay -nodisp -autoexit -loglevel quiet "$1" 2>/dev/null'
+// The WAV played on whichever host this is ($1: its path).
+export const HOST_PLAY = `if [ -x "${POWERSHELL}" ]; then ${SAPI_PLAY}; else ${LINUX_PLAY}; fi`
+
 // How long PowerShell takes to start a detached playback, at most (measured
 // ~0.3 s warm, more cold): the voice is held this much past the WAV's length.
+// A Linux player starts well within it; the hold is only longer than needed.
 export const PLAY_START_MS = 900
 
 // A command run in its own session: the engine kills a module's children on
