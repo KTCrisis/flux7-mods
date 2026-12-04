@@ -211,9 +211,12 @@ build after that fix.
 ### Requirements
 
 - Claude Code with function hooks (plugins loaded by `--plugin-dir`).
-- The voice runs Windows SAPI through `powershell.exe` from WSL2. Elsewhere
-  the call fails silently and the avatar only writes; `/avatar-mute` avoids
-  the attempt.
+- The voice has two hosts. Under WSL2, Piper's WAV is played by Windows SAPI
+  through `powershell.exe`, and SAPI speaks by itself when Piper is missing.
+  On a Linux host, the WAV is played by the sound server (`pw-play`, then
+  `paplay`, then `ffplay`), and without Piper the avatar only writes. The host
+  is told apart by whether `powershell.exe` is there; `/avatar-mute` avoids
+  the attempt altogether.
 - A terminal that draws 24-bit colors (Windows Terminal, kitty, Ghostty,
   iTerm2).
 
