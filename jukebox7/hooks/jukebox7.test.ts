@@ -1,6 +1,6 @@
 import type { On } from 'claude-code'
 import { test, expect, mock } from 'claude-code/testing'
-import { pauseArgv, parseIntent, pickTrack, startArgv, killVlcArgv, stopVlcArgv, detachedKillVlcArgv, progress, isSong, GENRES, volumeArgv, duckArgv, DUCK, buttonRows, isCandidate, durationArgv, clampVolume, rain, musicSearch, parseTracks, parseRadio, introEvent, listing } from './register'
+import { pauseArgv, parseIntent, pickTrack, byArtist, startArgv, killVlcArgv, stopVlcArgv, detachedKillVlcArgv, progress, isSong, GENRES, volumeArgv, duckArgv, DUCK, buttonRows, isCandidate, durationArgv, clampVolume, rain, musicSearch, parseTracks, parseRadio, introEvent, listing } from './register'
 import { parseJukebox } from './remote'
 import { unmark, shuffled, FAVORITES, freshArtists, freshSongs, radioDiscovery, parseRadioRows, parseAlbum, albumSearchArgv } from './register'
 
@@ -598,4 +598,19 @@ test('a phrase the phone heard that asks no music goes to the avatar as chat', a
   await clock.advance(2_000)
   expect(chats).toEqual([JSON.stringify({ cmd: 'chat', text: 'raconte moi ta journée' })])
   expect(starts()).toBe(0)
+})
+
+test('an artist named alone plays its own song, not the first video', () => {
+  // ytsearch8:Deru on 05/12: a vlog first, then albums, then the artist's song.
+  const deru = [
+    'aaaaaaaaaaa\tCatching Up Around the House & Getting Ready for Christmas\t649',
+    'bbbbbbbbbbb\tDeru - 1979 (Full Album)\t2505',
+    'ccccccccccc\tDeru\t240',
+    'ddddddddddd\tDeru - 1979\t291',
+  ].join('\n')
+  expect(pickTrack(deru, false, 'Deru')?.id).toBe('ddddddddddd')
+  expect(pickTrack(deru, false, 'Deru 1979')?.id).toBe('aaaaaaaaaaa')  // no artist prefix: first result, as before
+  expect(pickTrack(deru, false)?.id).toBe('aaaaaaaaaaa')
+  expect(byArtist({ id: 'x', title: 'Pixies – Where Is My Mind?', seconds: 230 }, 'pixies')).toBe(true)
+  expect(byArtist({ id: 'x', title: 'Deruta pottery', seconds: 230 }, 'Deru')).toBe(false)
 })

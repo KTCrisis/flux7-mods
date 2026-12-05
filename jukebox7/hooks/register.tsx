@@ -258,10 +258,21 @@ export const parseTracks = (stdout: string): Track[] =>
       seconds: d === undefined || !/^\d+(\.\d+)?$/.test(d.trim()) ? null : Math.round(Number(d)),
     }))
 
+// An artist named alone ("Deru") is also a word, a surname, a place: YouTube's
+// first result may be anyone's video (a vlog by a Julie Deru came before the
+// musician, measured 05/12). A song whose title starts "<query> - ", YouTube's
+// "Artist - Title", is the artist's own and plays first.
+export const byArtist = (t: Track, query: string): boolean => {
+  const q = query.trim().toLowerCase()
+  if (q === '') return false
+  const title = t.title.toLowerCase()
+  return title.startsWith(q) && /^\s*[-–—]\s/.test(title.slice(q.length))
+}
+
 // The playlist starts on the first fitting result; next walks on from there.
-export const pickTrack = (stdout: string, long: boolean): Track | undefined => {
+export const pickTrack = (stdout: string, long: boolean, query = ''): Track | undefined => {
   const tracks = parseTracks(stdout)
-  if (!long) return tracks[0]
+  if (!long) return tracks.find(t => isSong(t) && byArtist(t, query)) ?? tracks[0]
   const songs = tracks.filter(isSong)
   return songs.find(t => (t.seconds ?? 0) >= LONG_SECONDS) ?? songs[0] ?? tracks[0]
 }
@@ -699,7 +710,7 @@ async function stop($: Engine) {
 async function play($: Engine, query: string, long: boolean): Promise<Track | undefined> {
   const found = await $.process.run(search(query), { timeoutMs: 20_000 })
   if (found.exitCode !== 0) return undefined
-  const first = pickTrack(found.stdout, long)
+  const first = pickTrack(found.stdout, long, query)
   if (first === undefined) return undefined
   // The track asked for plays whatever its length; next walks songs only
   // (no hour-long mix, no live stream that never ends).
