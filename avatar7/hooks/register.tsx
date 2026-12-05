@@ -85,7 +85,7 @@ import {
   type Story,
 } from './speech'
 import { ASKED_CHARS, commandEvent, heard, heardSay, landed, nextStreak, streakNote, type Streak } from './hearing'
-import { detachedArgv, PLAY_START_MS, SAPI_PLAY, synthArgv } from './voice'
+import { detachedArgv, HOST_PLAY, PLAY_START_MS, synthArgv } from './voice'
 import { faceCells, H, noise, TINT, W, type Faces, type View } from './draw'
 import { DEFAULT_GRAIN, GLITCH_STEPS, GRAINS, hdFrame, hdKey, hdSize, hdStamp, isSettled, pickHdFace, type Hd, type HdView, type Settle } from './hd'
 import { begin, end, isHeard, restored, silent, start, typeOn, voiced, type Typing } from './line'
@@ -582,7 +582,7 @@ async function speak($: Engine, stage: Stage, ask: Ask, c: Speaking): Promise<vo
         // Detached, so a reload of this module no longer cuts the line;
         // the voice is held for the WAV's length plus PowerShell's start.
         await update($, isVoicing, () => true)
-        await $.process.run(detachedArgv(playArgv(wav, c.relay.session, SAPI_PLAY, seq)))
+        await $.process.run(detachedArgv(playArgv(wav, c.relay.session, HOST_PLAY, seq)))
         await $.clock.sleep(ms + PLAY_START_MS)
       }
     }

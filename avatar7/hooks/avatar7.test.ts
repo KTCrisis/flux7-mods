@@ -3,7 +3,7 @@ import { test, expect, mock } from 'claude-code/testing'
 import { drawsPictures, withPrivate } from './register'
 import { facePixel, faceSample, faceCells, pickFace, TINT, type View } from './draw'
 import { commandEvent, heard, heardSay, landed, nextStreak, streakNote } from './hearing'
-import { speakScript, synthArgv } from './voice'
+import { HOST_PLAY, speakScript, synthArgv } from './voice'
 import { enqueue, fallbackPool, fresh, isOpinion, lineFrom, pickEvent, pickGuest, promptFor, rankOf, reads, recentNote, type Persona, STALE_FRAMES, STYLE, styleFor } from './speech'
 import { ambientCells, ambientPixel, QUAD } from './ambient'
 import { hdFrame, hdKey, hdSize, isSettled, PX, SETTLE_FRAMES, type Hd, type HdView, type Settle } from './hd'
@@ -531,6 +531,14 @@ test('SAPI speaks a pitched voice through XML, the text escaped; volume stays wi
   expect(synthArgv('fox', who, -5)[5]).toBe('0')
   // Without a Piper voice, $1 is empty and SAPI speaks the line itself.
   expect(synthArgv('hal', { voice: 'Microsoft David', rate: 0 } as never, 100)[4]).toBe('')
+})
+
+test('the WAV is played by SAPI under WSL and by the sound server on a Linux host, where a missing Piper stays silent', () => {
+  expect(HOST_PLAY).toContain('SAPI.SpFileStream')
+  expect(HOST_PLAY).toContain('else pw-play "$1"')
+  expect(HOST_PLAY).toContain('paplay "$1"')
+  // The SAPI fallback returns at once, as a success, without PowerShell.
+  expect(synthArgv('hal', { voice: 'Microsoft David', rate: 0 } as never, 100)[2]).toContain('|| return 0')
 })
 
 // A uniform grey portrait (100, 100, 100), drawn at 64: one portrait pixel
