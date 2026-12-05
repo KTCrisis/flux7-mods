@@ -42,6 +42,16 @@ the model call altogether.
   is the user's window: the session's end stops its playback, never kills it.
   Closed, or absent (void), VLC plays as before. Nothing to configure.
 
+- **cliamp playlists**: jukebox7's choices show in cliamp as playlists, one
+  per genre (`jukebox7 - ambient`, `jukebox7 - metal`…), plus `jukebox7 -
+  requests` for songs asked by name and `jukebox7 - favorites` for the ★.
+  Each song played joins its genre's playlist (YouTube URL, artist and title
+  split, oldest dropped past 300); the favorites one is rewritten when a ★
+  changes. They are TOML files in `~/.config/cliamp/playlists/` (cliamp's
+  CLI refuses URLs, its files do not). `tools/cliamp_seed.ts [artists]
+  [songs] [genre…]` fills them the jukebox's way: artists drawn from each
+  genre, searched on YouTube Music's songs tab. Hosts without cliamp skip it.
+
 The **pane** (`/music`, or opened on the first song) shows the title, its
 state and volume, `p` pause, `n` next, `r` similar, `s` stop, `d` and `u` the volume by
 10 %, and the genre buttons `1` to `9` and `0`:

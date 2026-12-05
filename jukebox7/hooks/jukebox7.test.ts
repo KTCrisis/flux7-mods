@@ -3,6 +3,7 @@ import { test, expect, mock } from 'claude-code/testing'
 import { pauseArgv, parseIntent, pickTrack, byArtist, startArgv, killVlcArgv, stopVlcArgv, detachedKillVlcArgv, progress, isSong, GENRES, volumeArgv, duckArgv, DUCK, buttonRows, isCandidate, durationArgv, clampVolume, rain, musicSearch, parseTracks, parseRadio, introEvent, listing } from './register'
 import { parseJukebox } from './remote'
 import { percentToDb } from './vlc'
+import { appendArgv, writeArgv, trackToml, playlistName } from './cliamp'
 import { unmark, shuffled, FAVORITES, freshArtists, freshSongs, radioDiscovery, parseRadioRows, parseAlbum, albumListArgv, albumChoices, albumBase, parseAlbumInfo, artistKey } from './register'
 
 const RESULTS = [
@@ -151,6 +152,18 @@ test('the volume percent becomes cliamp decibels: 100 % is 0 dB, silence floors 
   expect(percentToDb(0)).toBe(-60)
   expect(percentToDb(125)).toBe(1.9)
   expect(volumeArgv(50).join(' ')).toContain('\\"value\\": -6')
+})
+
+test('each song joins its genre playlist for cliamp, a YouTube URL with artist and title split', async ($, on) => {
+  const { argv } = engine(on, '{"action":"play","query":"ambient music","long":true}')
+  await $.prompt.submit(typed('joue moi un peu de musique ambient'))
+  const add = argv.find(a => a.join(' ').includes('jukebox7-cliamp'))
+  expect(add).toBeDefined()
+  expect(add?.join(' ')).toContain('cliamp/playlists')
+  expect(playlistName(null)).toBe('jukebox7 - requests')
+  expect(trackToml({ id: 'abcdefghijk', title: 'Loscil - Endless "Falls"' })).toBe('[[track]]\npath = "https://www.youtube.com/watch?v=abcdefghijk"\ntitle = "Endless \\"Falls\\""\nartist = "Loscil"\n')
+  expect(appendArgv('ambient', { id: 'abcdefghijk', title: 'x' })[2]).toContain('command -v cliamp')
+  expect(writeArgv('favorites', []).at(-1)).toBe('')
 })
 
 test('Haiku saying none lets the prompt through', async ($, on) => {
