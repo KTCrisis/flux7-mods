@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Send a command to the phone (flux7-pocket) through the avatar7 relay.
+
+    phone7 ring                      ring loud (alarm volume) up to 30 s, until `phone7 stop`
+    phone7 stop                      stop ringing
+    phone7 notify TEXT [--title T]   a notification
+    phone7 open map|jukebox|avatar|system
+                                     that tab if pocket is shown, else a notification that opens it
+    phone7 play | pause | next       the music playing on the phone
+    phone7 volume 0-100              the phone's media volume
+
+Writes one JSON file into the relay's spool (~/.cache/avatar7/relay/phone/); the relay
+hands it to every listening page as `event: cmd`. Nothing listens (pocket stopped, phone
+off the tailnet): the command expires after 60 s. Exit 1 when no relay runs here.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+SPOOL = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "avatar7" / "relay"
+PHONE_DIR = SPOOL / "phone"
+TABS = ("map", "jukebox", "avatar", "system")
+
+
+def build(argv: list[str]) -> dict:
+    ap = argparse.ArgumentParser(prog="phone7", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="do", required=True)
+    for name in ("ring", "stop", "play", "pause", "next"):
+        sub.add_parser(name)
+    n = sub.add_parser("notify")
+    n.add_argument("text")
+    n.add_argument("--title", default="flux7")
+    o = sub.add_parser("open")
+    o.add_argument("tab", choices=TABS)
+    v = sub.add_parser("volume")
+    v.add_argument("level", type=int)
+    a = ap.parse_args(argv)
+    cmd: dict = {"do": a.do}
+    if a.do == "notify":
+        cmd["title"] = a.title[:80]
+        cmd["text"] = a.text[:500]
+    elif a.do == "open":
+        cmd["tab"] = a.tab
+    elif a.do == "volume":
+        if not 0 <= a.level <= 100:
+            ap.error("volume: 0 to 100")
+        cmd["level"] = a.level
+    return cmd
+
+
+def main(argv: list[str]) -> int:
+    cmd = build(argv)
+    if not (SPOOL / "relay.pid").is_file():
+        print("phone7: no avatar7 relay runs on this machine", file=sys.stderr)
+        return 1
+    PHONE_DIR.mkdir(exist_ok=True)
+    part = PHONE_DIR / f"{time.time_ns()}.part"
+    part.write_text(json.dumps(cmd, ensure_ascii=False))
+    part.rename(part.with_suffix(".json"))  # the relay sees whole files only
+    listening = (SPOOL / "wanted").exists()
+    print(f"phone7: {cmd['do']} sent" + ("" if listening else " (no page listens right now: kept 60 s)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
