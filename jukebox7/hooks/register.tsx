@@ -258,27 +258,99 @@ export const parseTracks = (stdout: string): Track[] =>
       seconds: d === undefined || !/^\d+(\.\d+)?$/.test(d.trim()) ? null : Math.round(Number(d)),
     }))
 
+// An artist named alone ("Deru") is also a word, a surname, a place: YouTube's
+// first result may be anyone's video (a vlog by a Julie Deru came before the
+// musician, measured 05/12). A song whose title starts "<query> - ", YouTube's
+// "Artist - Title", is the artist's own and plays first.
+// The artist's own channel counts too: its name, its "<name> - Topic" on
+// YouTube Music, or "<name>Official"/"<name>VEVO".
+export const artistKey = (name: string): string =>
+  name.toLowerCase().replace(/\s+-\s+topic$/, '').replace(/official|vevo/g, '').replace(/^the\s+/, '').replace(/[^\p{L}\p{N}]/gu, '')
+export const byArtist = (t: Track, query: string, channel = ''): boolean => {
+  const q = query.trim().toLowerCase()
+  if (q === '') return false
+  const title = t.title.toLowerCase()
+  if (title.startsWith(q) && /^\s*[-–—]\s/.test(title.slice(q.length))) return true
+  return channel !== '' && artistKey(channel) === artistKey(q)
+}
+
+// The channel of each result, by id: a fourth column of the search's listing.
+const channels = (stdout: string): Map<string, string> =>
+  new Map(stdout.split('\n').map(l => l.split('\t')).filter(c => c.length >= 4).map(c => [c[0] as string, (c[3] ?? '').trim()]))
+
 // The playlist starts on the first fitting result; next walks on from there.
-export const pickTrack = (stdout: string, long: boolean): Track | undefined => {
+export const pickTrack = (stdout: string, long: boolean, query = ''): Track | undefined => {
   const tracks = parseTracks(stdout)
-  if (!long) return tracks[0]
+  const by = channels(stdout)
+  if (!long) return tracks.find(t => isSong(t) && byArtist(t, query, by.get(t.id) ?? '')) ?? tracks[0]
   const songs = tracks.filter(isSong)
   return songs.find(t => (t.seconds ?? 0) >= LONG_SECONDS) ?? songs[0] ?? tracks[0]
 }
 
-// An album: the first one YouTube Music's albums tab finds, then its tracks in
-// order. The search gives the album's page, not its name; the listing does
-// ("Album - Doolittle").
-export const albumSearchArgv = (query: string): string[] => [
+// An album's tracks in order, named after the album: the listing gives the
+// album's name ("Album - Doolittle").
+// Several albums for a pick: the albums tab lists pages without names, so
+// each page is asked for its name, track count and channel (in parallel,
+// under a second each).
+const ALBUM_LOOK = 12
+export const albumListArgv = (query: string): string[] => [
+  'yt-dlp',
+  '--flat-playlist',
+  '--no-warnings',
+  '--playlist-end',
+  String(ALBUM_LOOK),
+  '--print',
+  '%(url)s',
+  `https://music.youtube.com/search?q=${encodeURIComponent(query)}#albums`,
+]
+export const albumInfoArgv = (url: string): string[] => [
   'yt-dlp',
   '--flat-playlist',
   '--no-warnings',
   '--playlist-end',
   '1',
   '--print',
-  '%(url)s',
-  `https://music.youtube.com/search?q=${encodeURIComponent(query)}#albums`,
+  '%(playlist_title)s\t%(playlist_count)s\t%(channel)s',
+  url,
 ]
+export type AlbumRow = { url: string; name: string; tracks: number | null; artist: string }
+export const parseAlbumInfo = (url: string, stdout: string): AlbumRow | undefined => {
+  const [title, count, channel] = (stdout.split('\n').find(l => l.startsWith('Album - ')) ?? '').split('\t')
+  if (title === undefined || title === '') return undefined
+  return {
+    url,
+    name: title.replace(/^Album - /, '').trim(),
+    tracks: count !== undefined && /^\d+$/.test(count.trim()) ? Number(count) : null,
+    artist: (channel ?? '').replace(/\s+-\s+Topic$/, '').replace(/^NA$/, '').trim(),
+  }
+}
+// The same album again: a remaster, a deluxe or anniversary edition, an
+// expanded or mono version. Kept once, in the order YouTube Music gave.
+const VERSION_WORDS = 'remaster|deluxe|edition|expanded|anniversary|bonus|reissue|version|mono|stereo|legacy|special|collector'
+export const albumBase = (name: string): string =>
+  name
+    .replace(new RegExp(`\\s*[([][^)\\]]*(${VERSION_WORDS})[^)\\]]*[)\\]]`, 'gi'), '')
+    .replace(new RegExp(`\\s+[-–—]\\s+[^-–—]*(${VERSION_WORDS})[^-–—]*$`, 'i'), '')
+    .trim()
+    .toLowerCase()
+// An album, not a single: a search for an artist alone also brings every
+// single that bears its name. Singles stay only when nothing else came.
+const ALBUM_MIN_TRACKS = 4
+export const albumChoices = (rows: AlbumRow[], max = SEARCH_SIZE): AlbumRow[] => {
+  const full = rows.filter(r => (r.tracks ?? 0) >= ALBUM_MIN_TRACKS)
+  const seen = new Set<string>()
+  return (full.length > 0 ? full : rows)
+    .filter(r => {
+      const key = `${artistKey(r.artist)}|${albumBase(r.name)}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .slice(0, max)
+}
+export const albumLabel = (a: AlbumRow): string =>
+  `${a.name}${a.artist === '' ? '' : ` · ${a.artist}`}${a.tracks === null ? '' : ` (${a.tracks} tracks)`}`
+
 export const albumTracksArgv = (url: string): string[] => [
   'yt-dlp',
   '--flat-playlist',
@@ -299,7 +371,7 @@ const search = (query: string): string[] => [
   '--flat-playlist',
   '--no-warnings',
   '--print',
-  '%(id)s\t%(title)s\t%(duration)s',
+  '%(id)s\t%(title)s\t%(duration)s\t%(channel)s',
   `ytsearch${SEARCH_SIZE}:${query}`,
 ]
 
@@ -699,7 +771,7 @@ async function stop($: Engine) {
 async function play($: Engine, query: string, long: boolean): Promise<Track | undefined> {
   const found = await $.process.run(search(query), { timeoutMs: 20_000 })
   if (found.exitCode !== 0) return undefined
-  const first = pickTrack(found.stdout, long)
+  const first = pickTrack(found.stdout, long, query)
   if (first === undefined) return undefined
   // The track asked for plays whatever its length; next walks songs only
   // (no hour-long mix, no live stream that never ends).
@@ -711,12 +783,26 @@ async function play($: Engine, query: string, long: boolean): Promise<Track | un
 // goes back in it, and its end ends the list.
 async function playAlbum($: Engine, query: string): Promise<{ name: string; track: Track } | undefined> {
   $.ui.status(`music: looking for the album ${query}…`)
-  const found = await $.process.run(albumSearchArgv(query), { timeoutMs: 20_000 })
-  const url = found.exitCode === 0 ? found.stdout.split('\n').map(l => l.trim()).find(l => l.startsWith('https://')) : undefined
+  const url = (await lookAlbums($, query))?.[0]?.url
   if (url === undefined) {
     $.ui.status(undefined)
     return undefined
   }
+  return playAlbumAt($, url)
+}
+
+// The albums YouTube Music finds for a search, singles and other versions of
+// the same album set aside; undefined when yt-dlp failed.
+async function lookAlbums($: Engine, query: string): Promise<AlbumRow[] | undefined> {
+  const list = await $.process.run(albumListArgv(query), { timeoutMs: 20_000 })
+  if (list.exitCode !== 0) return undefined
+  const urls = list.stdout.split('\n').map(l => l.trim()).filter(l => l.startsWith('https://'))
+  const infos = await Promise.all(urls.map(u => $.process.run(albumInfoArgv(u), { timeoutMs: 20_000 }).then(r => (r.exitCode === 0 ? parseAlbumInfo(u, r.stdout) : undefined))))
+  return albumChoices(infos.filter((a): a is AlbumRow => a !== undefined))
+}
+
+// One album, from its page: its tracks in order.
+async function playAlbumAt($: Engine, url: string): Promise<{ name: string; track: Track } | undefined> {
   const listed = await $.process.run(albumTracksArgv(url), { timeoutMs: 30_000 })
   const album = listed.exitCode === 0 ? parseAlbum(listed.stdout) : { name: '', tracks: [] }
   if (album.tracks.length === 0) {
@@ -732,6 +818,15 @@ async function playAlbum($: Engine, query: string): Promise<{ name: string; trac
 async function find($: Engine, query: string): Promise<Track[] | undefined> {
   isFinding = true
   try {
+    // "album <words>": distinct albums to pick from, each played whole.
+    const asAlbum = /^album\s+(.+)$/i.exec(query.trim())
+    if (asAlbum !== null) {
+      const rows = await lookAlbums($, (asAlbum[1] ?? '').trim())
+      if (rows === undefined) return undefined
+      const tracks = rows.map(r => ({ id: '', title: albumLabel(r), seconds: null }))
+      await update($, found, () => ({ query, tracks, albums: rows.map(r => r.url) }))
+      return tracks
+    }
     const r = await $.process.run(search(query), { timeoutMs: 20_000 })
     if (r.exitCode !== 0) return undefined
     const tracks = parseTracks(r.stdout)
@@ -747,6 +842,8 @@ async function find($: Engine, query: string): Promise<Track[] | undefined> {
 async function pick($: Engine, index: number): Promise<Track | undefined> {
   const f = await read($, found)
   if (f.tracks[index] === undefined) return undefined
+  const album = f.albums?.[index]
+  if (album !== undefined) return (await playAlbumAt($, album))?.track
   return playAt($, f.tracks, index)
 }
 
