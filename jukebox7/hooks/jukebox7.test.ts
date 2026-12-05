@@ -650,3 +650,21 @@ test('album choices: albums before singles, one version of each album', () => {
   expect(albumBase('Surfer Rosa - 2007 Remaster')).toBe('surfer rosa')
   expect(albumChoices([rows[0]!]).map(r => r.url)).toEqual(['u1'])  // only singles: kept rather than nothing
 })
+
+test('a name YouTube finds nothing for is looked up on YouTube Music', async ($, on) => {
+  const asked: string[] = []
+  on('command.register', ($, e) => ({ value: { command: e.name } }) as never)
+  on('process.run', ($, e) => {
+    const a = [...(e as { argv: string[] }).argv]
+    asked.push(a.at(-1) ?? '')
+    // ytsearch8:bxnwxghxrn on 05/12: no result at all, exit 0.
+    const stdout = (a.at(-1) ?? '').startsWith('https://music.youtube.com/') ? 'AbCdEfGhIjK\tC:\\\\AR?A_M4TH\tNA\n' : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('clock.now', () => ({ value: 1_000_000 }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  memoryStore(on)
+  const r = await $.command.run(music('find bxnwxghxrn'))
+  expect(asked).toEqual(['ytsearch8:bxnwxghxrn', 'https://music.youtube.com/search?q=bxnwxghxrn#songs'])
+  expect(r.text).toContain('1. C:\\\\AR?A_M4TH')
+})

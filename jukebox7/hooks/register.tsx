@@ -759,8 +759,8 @@ async function stop($: Engine) {
 }
 
 async function play($: Engine, query: string, long: boolean): Promise<Track | undefined> {
-  const found = await $.process.run(search(query), { timeoutMs: 20_000 })
-  if (found.exitCode !== 0) return undefined
+  const found = await searchAnywhere($, query)
+  if (found === undefined) return undefined
   const first = pickTrack(found.stdout, long, query)
   if (first === undefined) return undefined
   // The track asked for plays whatever its length; next walks songs only
@@ -803,6 +803,18 @@ async function playAlbumAt($: Engine, url: string): Promise<{ name: string; trac
   return track === undefined ? undefined : { name: album.name, track }
 }
 
+// YouTube's search, then YouTube Music's songs when YouTube finds nothing: a
+// name spelled with x for its vowels ("bxnwxghxrn", 05/12) gives no result
+// at all on YouTube, and its songs on YouTube Music. Undefined when yt-dlp
+// failed.
+async function searchAnywhere($: Engine, query: string): Promise<{ stdout: string } | undefined> {
+  const r = await $.process.run(search(query), { timeoutMs: 20_000 })
+  if (r.exitCode !== 0) return undefined
+  if (parseTracks(r.stdout).length > 0) return r
+  const m = await $.process.run(musicSearch(query), { timeoutMs: 20_000 })
+  return m.exitCode === 0 ? m : r
+}
+
 // Lists what YouTube finds for a search, and keeps it for a pick; undefined
 // when yt-dlp failed. One search at a time.
 async function find($: Engine, query: string): Promise<Track[] | undefined> {
@@ -817,8 +829,8 @@ async function find($: Engine, query: string): Promise<Track[] | undefined> {
       await update($, found, () => ({ query, tracks, albums: rows.map(r => r.url) }))
       return tracks
     }
-    const r = await $.process.run(search(query), { timeoutMs: 20_000 })
-    if (r.exitCode !== 0) return undefined
+    const r = await searchAnywhere($, query)
+    if (r === undefined) return undefined
     const tracks = parseTracks(r.stdout)
     await update($, found, () => ({ query, tracks }))
     return tracks
