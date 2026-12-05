@@ -31,6 +31,17 @@ the model call altogether.
   change of song runs at a time (a search takes up to 40 s): a press meanwhile
   is refused. A session that never played leaves VLC alone when it ends.
 
+- **cliamp, when it is open**: on a host where the terminal player
+  [cliamp](https://github.com/bjarneo/cliamp) runs, the song goes to it
+  instead of VLC: it shows in cliamp's window, with its visualizer, its
+  queue and the desktop theme's colours. The song's process loads the cached
+  file through cliamp's v2 API (`url.load`), then reads `runtime.status`
+  every second and ends when cliamp stops or plays another file. Pause,
+  volume (the percent becomes decibels, 100 % = 0 dB) and stop follow the
+  player that took the song, written to `~/.cache/jukebox7/player`. cliamp
+  is the user's window: the session's end stops its playback, never kills it.
+  Closed, or absent (void), VLC plays as before. Nothing to configure.
+
 The **pane** (`/music`, or opened on the first song) shows the title, its
 state and volume, `p` pause, `n` next, `r` similar, `s` stop, `d` and `u` the volume by
 10 %, and the genre buttons `1` to `9` and `0`:

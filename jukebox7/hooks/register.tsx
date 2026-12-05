@@ -3,7 +3,7 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Found, History, ModelUse, Player, Say, Track } from '../types'
 import { chatArgv, drainArgv, heldArgv, parseJukebox, pauseScript, statusArgv } from './remote'
-import { curlArgv, HTTP_PASSWORD, HTTP_PORT, killVlcArgv, startArgv, stopVlcArgv } from './vlc'
+import { curlArgv, HTTP_PASSWORD, HTTP_PORT, killVlcArgv, percentToDb, startArgv, stopVlcArgv, viaPlayer } from './vlc'
 export { CACHE_BYTES, killVlcArgv, startArgv, stopVlcArgv } from './vlc'
 
 // Cheap sieve before any model call: a prompt that fails it reaches the
@@ -442,14 +442,15 @@ export const parseRadio = (stdout: string): Track[] => parseRadioRows(stdout).ma
 // VLC counts 256 for 100 %. A fresh VLC starts at whatever its host kept for
 // it (on Windows --mmdevice-volume is ignored), so each start sets the level
 // again, retrying while the interface is not up yet.
+// With cliamp the same level goes to it in decibels (percentToDb).
 export const volumeArgv = (percent: number, retry = false): string[] =>
-  curlArgv([
+  viaPlayer(`cliamp remote call volume --params "{\\"value\\": ${percentToDb(clampVolume(percent))}}" >/dev/null 2>&1`, curlArgv([
     '-s',
     '-u',
     `:${HTTP_PASSWORD}`,
     ...(retry ? ['--retry', '10', '--retry-connrefused', '--retry-delay', '1'] : ['--max-time', '2']),
     `http://127.0.0.1:${HTTP_PORT}/requests/status.xml?command=volume&val=${Math.round((clampVolume(percent) * 256) / 100)}`,
-  ])
+  ]))
 // Pause and resume through the same interface: instant, where stopping the
 // WSL pipeline only starved VLC after its buffer ran out, seconds later or
 // not at all. force* are idempotent, so a missed click cannot invert them.
@@ -459,7 +460,10 @@ export const pauseArgv = (isPaused: boolean): string[] => [
   '-c',
   pauseScript(isPaused),
   '_',
-  ...curlArgv(['-sf', '-u', `:${HTTP_PASSWORD}`, '--max-time', '2', `http://127.0.0.1:${HTTP_PORT}/requests/status.xml?command=${isPaused ? 'pl_forcepause' : 'pl_forceresume'}`]),
+  ...viaPlayer(
+    `cliamp ${isPaused ? 'pause' : 'play'} >/dev/null 2>&1`,
+    curlArgv(['-sf', '-u', `:${HTTP_PASSWORD}`, '--max-time', '2', `http://127.0.0.1:${HTTP_PORT}/requests/status.xml?command=${isPaused ? 'pl_forcepause' : 'pl_forceresume'}`]),
+  ),
 ]
 
 // How many rows a wrapped line of plain Buttons takes: each draws as

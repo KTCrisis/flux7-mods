@@ -1,0 +1,7 @@
+# jukebox7 plays through cliamp when it is open
+
+- **Problem**: on the X1 the music played through a hidden VLC: nothing to see, no visualizer, no theme. cliamp, a terminal player Omarchy ships, draws all three and is driven from outside (v2 API over its socket), but only while its window is open.
+- **Decision**: the player is chosen per song, at run time, on the host: cliamp if `cliamp status` answers, otherwise VLC exactly as before. The song's process writes which player took it to `~/.cache/jukebox7/player`; pause, volume and stop are wrapped (`viaPlayer`) to reach that one. cliamp is never killed, only stopped. The song ends when `runtime.status` says stopped or its track path is no longer the cached file.
+- **Why**: no setting and no host table: void (no cliamp) and the X1 run the same code. Watching the file path rather than the title survives tagged files and a hand on cliamp's own queue. Polling `runtime.status` keeps VLC's loop shape; the event stream (`remote events runtime.state`) works too but would add a long-lived reader.
+- **Limits**: cliamp's live queue grows by one entry per song (url.load appends). The duck and volume go in dB (percentToDb, floor -60). jukebox7 does not open cliamp itself yet. Verified for real outside the engine on the X1 (start, volume, pause, stop, natural end), and by 54 plugin tests; not yet from a live session.
+- **Where**: `jukebox7/hooks/vlc.ts` (`CLIAMP_PLAY`, `viaPlayer`, `percentToDb`, `PLAYER`), `jukebox7/hooks/register.tsx` (`volumeArgv`, `pauseArgv`), `jukebox7/README.md`.

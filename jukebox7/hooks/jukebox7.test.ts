@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { test, expect, mock } from 'claude-code/testing'
 import { pauseArgv, parseIntent, pickTrack, byArtist, startArgv, killVlcArgv, stopVlcArgv, detachedKillVlcArgv, progress, isSong, GENRES, volumeArgv, duckArgv, DUCK, buttonRows, isCandidate, durationArgv, clampVolume, rain, musicSearch, parseTracks, parseRadio, introEvent, listing } from './register'
 import { parseJukebox } from './remote'
+import { percentToDb } from './vlc'
 import { unmark, shuffled, FAVORITES, freshArtists, freshSongs, radioDiscovery, parseRadioRows, parseAlbum, albumListArgv, albumChoices, albumBase, parseAlbumInfo, artistKey } from './register'
 
 const RESULTS = [
@@ -94,7 +95,7 @@ test('a first song, nothing playing from here, still stops a song a lost session
   const { argv } = engine(on, '{"action":"play","query":"ambient music","long":true}')
   await $.prompt.submit(typed('joue moi un peu de musique ambient'))
   expect(argv.slice(1, 3)).toEqual([stopVlcArgv, startArgv('DRFHklnN-SM')])
-  expect(stopVlcArgv[2]).toContain('command=pl_stop')
+  expect(stopVlcArgv.join(' ')).toContain('command=pl_stop')
 })
 
 test('a song plays from the cache through one VLC that never loops, and the session end takes VLC down by its port', async () => {
@@ -103,8 +104,8 @@ test('a song plays from the cache through one VLC that never loops, and the sess
   expect(script).toContain('--no-loop --no-repeat')
   expect(script).not.toContain('--play-and-exit')
   expect(script).toContain('command=in_play')
-  expect(killVlcArgv[2]).toContain('127.0.0.1:18797')
-  expect(killVlcArgv[2]).toContain('taskkill.exe')
+  expect(killVlcArgv.join(' ')).toContain('127.0.0.1:18797')
+  expect(killVlcArgv.join(' ')).toContain('taskkill.exe')
 })
 
 test('on a Linux host the same commands reach a native VLC: its own binary, plain paths, plain curl, the port read by ss', () => {
@@ -114,9 +115,42 @@ test('on a Linux host the same commands reach a native VLC: its own binary, plai
   expect(script).toContain('wslpath -w "$f" 2>/dev/null || printf %s "$f"')
   // The script still runs inside single quotes.
   expect(script.split("'").length).toBe(3)
-  expect(volumeArgv(70)[2]).toContain('c=curl; o=/dev/null')
+  expect(volumeArgv(70).join(' ')).toContain('c=curl; o=/dev/null')
   expect(pauseArgv(true)).toContain('sh')
-  expect(killVlcArgv[2]).toContain('ss -ltnpH "sport = :18797"')
+  expect(killVlcArgv.join(' ')).toContain('ss -ltnpH "sport = :18797"')
+})
+
+test('cliamp, when open, takes the song before VLC and is watched by the file it plays', () => {
+  const script = startArgv('DRFHklnN-SM')[2]
+  const cl = script.indexOf('cliamp status')
+  expect(cl).toBeGreaterThan(-1)
+  expect(cl).toBeLessThan(script.indexOf('command=in_play'))
+  expect(script).toContain('url.load')
+  expect(script).toContain('runtime.status')
+  expect(script).toContain('printf cliamp >')
+  expect(script).toContain('printf vlc >')
+  // Still one pair of single quotes around the whole script.
+  expect(script.split("'").length).toBe(3)
+})
+
+test('pause, volume and stop reach cliamp when it took the song, VLC otherwise', () => {
+  for (const argv of [pauseArgv(true), volumeArgv(70), stopVlcArgv, killVlcArgv]) {
+    const s = argv.join(' ')
+    expect(s).toContain('jukebox7/player')
+    expect(s).toContain('cliamp')
+    expect(s).toContain('exec "$@"')
+  }
+  expect(pauseArgv(true).join(' ')).toContain('cliamp pause')
+  expect(pauseArgv(false).join(' ')).toContain('cliamp play')
+  expect(killVlcArgv.join(' ')).toContain('cliamp stop')
+})
+
+test('the volume percent becomes cliamp decibels: 100 % is 0 dB, silence floors at -60', () => {
+  expect(percentToDb(100)).toBe(0)
+  expect(percentToDb(50)).toBe(-6)
+  expect(percentToDb(0)).toBe(-60)
+  expect(percentToDb(125)).toBe(1.9)
+  expect(volumeArgv(50).join(' ')).toContain('\\"value\\": -6')
 })
 
 test('Haiku saying none lets the prompt through', async ($, on) => {

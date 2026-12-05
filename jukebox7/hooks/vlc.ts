@@ -44,6 +44,25 @@ const VLC_UP = `"$V" --intf dummy $Q --no-video -q --no-loop --no-repeat ${TAG} 
 // The cache holds what was played, newest kept, up to CACHE_BYTES.
 const CACHE = '"\${XDG_CACHE_HOME:-$HOME/.cache}/jukebox7/songs"'
 export const CACHE_BYTES = 1024 * 1024 * 1024
+// cliamp, when it is open on this host, plays instead of VLC: the song shows
+// in its window, with its visualizer and the desktop theme's colours. It is
+// asked through its v2 API (url.load plays the cached file), and watched every
+// second through runtime.status: the song ends when cliamp stops, or when the
+// track it plays is no longer this file (another song, or a hand on cliamp).
+// Which player took the song is written to PLAYER, so pause, volume and stop
+// reach the same one. Nothing to configure: void, without cliamp, keeps VLC.
+export const PLAYER = '"\${XDG_CACHE_HOME:-$HOME/.cache}/jukebox7/player"'
+export const CLIAMP_UP = 'command -v cliamp >/dev/null 2>&1 && cliamp status >/dev/null 2>&1'
+const CLIAMP_PLAY =
+  `if ${CLIAMP_UP}; then printf cliamp > ${PLAYER}; ` +
+  `cliamp remote call --wait url.load --params "{\\"path\\": \\"$f\\", \\"play\\": true}" >/dev/null || exit 1; ` +
+  `cs() { cliamp remote call --wait runtime.status 2>/dev/null; }; ` +
+  `cst() { printf %s "$1" | grep -o "\\"state\\":\\"[a-z]*\\"" | head -1 | cut -d: -f2 | tr -d "\\""; }; ` +
+  `cur() { printf %s "$1" | grep -o "\\"track\\":{[^}]*}" | head -1 | grep -qF "\\"path\\":\\"$f\\""; }; ` +
+  `i=0; until s=$(cs); [ "$(cst "$s")" = playing ] && cur "$s"; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.25; done; ` +
+  `trap exit TERM; ` +
+  `while sleep 1; do s=$(cs) || exit; t=$(cst "$s"); [ -z "$t" ] && exit; [ "$t" = stopped ] && exit; cur "$s" || exit; done; fi; ` +
+  `printf vlc > ${PLAYER}; `
 // A file is named to VLC as its own host sees it: a Windows path under WSL,
 // the path itself on Linux (the cache holds YouTube ids: no space to encode).
 const PLAY =
@@ -54,6 +73,7 @@ const PLAY =
   `f=$(song "$1"); if [ -z "$f" ]; then yt-dlp -q --no-warnings -f bestaudio -o "$C/%(id)s.%(ext)s" "https://www.youtube.com/watch?v=$1" || exit 1; f=$(song "$1"); [ -n "$f" ] || exit 1; fi; ` +
   `touch "$f"; ` +
   `( while [ "$(du -sb "$C" | cut -f1)" -gt ${CACHE_BYTES} ]; do o=$(ls -tr "$C" | head -1); [ "$C/$o" = "$f" ] && break; rm -f "$C/$o"; done ) & ` +
+  CLIAMP_PLAY +
   `j -o /dev/null "${STATUS_URL}" || { setsid ${VLC_UP} </dev/null >/dev/null 2>&1 & i=0; until j -o /dev/null "${STATUS_URL}"; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.25; done; }; ` +
   `j -o /dev/null -G --data command=in_play --data-urlencode "input=$(wslpath -w "$f" 2>/dev/null || printf %s "$f")" "${STATUS_URL}" || exit 1; ` +
   `st() { j "${STATUS_URL}" | grep -o "\\"$1\\":[^,}]*" | head -1 | cut -d: -f2 | tr -d "\\" "; }; ` +
@@ -68,9 +88,23 @@ export const startArgv = (id: string): string[] => [
   '_',
   id,
 ]
+// A control goes to the player that took the song: cliamp's command (a shell
+// string, with no single quote) when PLAYER says cliamp and it still answers,
+// otherwise the VLC argv that follows, as before.
+export const viaPlayer = (cliampCmd: string, vlcArgv: string[]): string[] => [
+  'sh',
+  '-c',
+  `P=${PLAYER}; if [ "$(cat "$P" 2>/dev/null)" = cliamp ] && ${CLIAMP_UP}; then ${cliampCmd}; exit 0; fi; exec "$@"`,
+  '_',
+  ...vlcArgv,
+]
+// VLC's percent (0-125) as cliamp's decibels: 100 % is 0 dB, silence floors at -60.
+export const percentToDb = (percent: number): number =>
+  percent <= 0 ? -60 : Math.max(-60, Math.min(6, Math.round(20 * Math.log10(percent / 100) * 10) / 10))
+
 // A song ends with pl_stop: the one VLC stays up for the next. Sent from
 // here, or by curl.exe where WSL does not reach Windows' loopback.
-export const stopVlcArgv = [
+const STOP_VLC = [
   'sh',
   '-c',
   `curl -s -o /dev/null -u :${HTTP_PASSWORD} --max-time 2 "${STATUS_URL}?command=pl_stop" || "${CURL}" -s -o NUL -u :${HTTP_PASSWORD} --max-time 2 "${STATUS_URL}?command=pl_stop" 2>/dev/null; true`,
@@ -81,10 +115,14 @@ export const stopVlcArgv = [
 // host the same search is ss's, and the process is ended by its pid.
 const NETSTAT = '/mnt/c/Windows/System32/netstat.exe'
 const TASKKILL = '/mnt/c/Windows/System32/taskkill.exe'
-export const killVlcArgv = [
+const KILL_VLC = [
   'sh',
   '-c',
   `if [ -x "${NETSTAT}" ]; then ` +
     `for p in $("${NETSTAT}" -ano | tr -d "\\r" | awk "/127.0.0.1:${HTTP_PORT} .*LISTENING/ {print \\$NF}" | sort -u); do "${TASKKILL}" /PID "$p" /F >/dev/null 2>&1; done; ` +
     `else for p in $(ss -ltnpH "sport = :${HTTP_PORT}" 2>/dev/null | grep -o "pid=[0-9]*" | cut -d= -f2 | sort -u); do kill "$p" 2>/dev/null; done; fi; true`,
 ]
+// With cliamp, the end of a song or of the session only stops its playback:
+// cliamp is the user's own window, never killed.
+export const stopVlcArgv = viaPlayer('cliamp stop >/dev/null 2>&1', STOP_VLC)
+export const killVlcArgv = viaPlayer('cliamp stop >/dev/null 2>&1', KILL_VLC)
