@@ -57,6 +57,16 @@ GRACE_S = 20
 listening = 0
 left_at = time.monotonic()
 listening_lock = threading.Lock()
+# Commands for the phone itself (pocket), the other way: phone7 on this machine drops one
+# JSON file each here, and every listening page gets it as `event: cmd`. Only this
+# machine's user can write the spool: no network door. pocket runs a closed list
+# (PHONE_DO, checked again on the phone) and ignores the rest. A command nobody took
+# within PHONE_KEEP_S is dropped, so a phone back from a dead zone does not ring an
+# hour late; a page that connects gets the ones of the last PHONE_FRESH_S (a reconnect).
+PHONE_DIR = SPOOL / "phone"
+PHONE_DO = {"ring", "stop", "notify", "open", "play", "pause", "next", "volume"}
+PHONE_KEEP_S = 60
+PHONE_FRESH_S = 15
 COMMANDS_DIR = SPOOL / "cmd"
 COMMANDS = {"talk", "ask", "answer", "chat", "avatar", "mute", "events", "visits", "volume", "duo"}
 MAX_COMMAND = 2048
@@ -255,6 +265,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             last = None
         seen = {p.name for p in voices() if last is None or mtime_ns(p) <= last}
+        fresh_from = time.time_ns() - PHONE_FRESH_S * 1_000_000_000
+        phone_seen = {p.name for p in phone_commands() if mtime_ns(p) < fresh_from}
         global listening, left_at
         with listening_lock:
             listening += 1
@@ -292,6 +304,15 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.flush()
                 except FileNotFoundError:
                     pass
+                # Commands for the phone, in the order they were written.
+                for p in phone_commands():
+                    if p.name in phone_seen:
+                        continue
+                    phone_seen.add(p.name)
+                    line = phone_line(p)
+                    if line is not None:
+                        self.wfile.write(b"event: cmd\ndata: " + line + b"\n\n")
+                        self.wfile.flush()
                 fresh = sorted(
                     ((mtime_ns(p), p) for p in voices() if p.name not in seen),
                     key=lambda tp: tp[0],
@@ -330,12 +351,35 @@ def voices():
     return [*SPOOL.glob("*.ogg"), *SPOOL.glob("*.wav")]
 
 
+def phone_commands():
+    """The commands waiting for the phone, oldest first (their names are nanosecond times)."""
+    return sorted(PHONE_DIR.glob("*.json"), key=lambda p: p.name)
+
+
+def phone_line(p: Path) -> bytes | None:
+    """A command as one SSE data line, or None when it is not one of PHONE_DO (or gone)."""
+    try:
+        cmd = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cmd, dict) or cmd.get("do") not in PHONE_DO:
+        return None
+    return json.dumps(cmd, ensure_ascii=False).encode()
+
+
 def sweep():
     while True:
         cutoff = time.time() - KEEP_S
         for p in voices():
             try:
                 if p.stat().st_mtime < cutoff:
+                    p.unlink()
+            except FileNotFoundError:
+                pass
+        phone_cutoff = time.time() - PHONE_KEEP_S
+        for p in phone_commands():
+            try:
+                if p.stat().st_mtime < phone_cutoff:
                     p.unlink()
             except FileNotFoundError:
                 pass
@@ -398,6 +442,7 @@ def main():
         raise
     server.daemon_threads = True
     SPOOL.mkdir(parents=True, exist_ok=True)
+    PHONE_DIR.mkdir(exist_ok=True)
     for part in COMMANDS_DIR.glob("*.part"):
         part.unlink(missing_ok=True)
     (SPOOL / "relay.pid").write_text(str(os.getpid()))
