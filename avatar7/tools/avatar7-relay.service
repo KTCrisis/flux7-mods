@@ -10,7 +10,7 @@ After=network-online.target tailscaled.service
 
 [Service]
 User=fluxart
-ExecStart=/usr/bin/python3 /home/fluxart/flux7-mods/avatar7/tools/relay.py
+ExecStart=/usr/bin/python3 /home/fluxart/flux7/mods/avatar7/tools/relay.py
 Restart=on-failure
 RestartSec=10
 
