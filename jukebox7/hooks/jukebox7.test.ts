@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { test, expect, mock } from 'claude-code/testing'
 import { pauseArgv, parseIntent, pickTrack, byArtist, startArgv, killVlcArgv, stopVlcArgv, detachedKillVlcArgv, progress, isSong, GENRES, volumeArgv, duckArgv, DUCK, buttonRows, isCandidate, durationArgv, clampVolume, rain, musicSearch, parseTracks, parseRadio, introEvent, listing } from './register'
 import { parseJukebox } from './remote'
-import { unmark, shuffled, FAVORITES, freshArtists, freshSongs, radioDiscovery, parseRadioRows, parseAlbum, albumSearchArgv } from './register'
+import { unmark, shuffled, FAVORITES, freshArtists, freshSongs, radioDiscovery, parseRadioRows, parseAlbum, albumListArgv, albumChoices, albumBase, parseAlbumInfo, artistKey } from './register'
 
 const RESULTS = [
   'DRFHklnN-SM\tTranquility - Deep Healing Ambient\t420',
@@ -570,7 +570,7 @@ test('an album: its tracks in order, named after the album; the intent and the s
     { id: '2Yn3Ls5jZ4g', title: 'Doolittle - Tame', seconds: 117 },
   ])
   expect(parseIntent('{"action":"album","query":"Pixies Doolittle"}')).toEqual({ action: 'album', query: 'Pixies Doolittle' })
-  expect(albumSearchArgv('pixies doolittle').at(-1)).toBe('https://music.youtube.com/search?q=pixies%20doolittle#albums')
+  expect(albumListArgv('pixies doolittle').at(-1)).toBe('https://music.youtube.com/search?q=pixies%20doolittle#albums')
 })
 
 test('/music album with nothing found says so and plays nothing', async ($, on) => {
@@ -613,4 +613,28 @@ test('an artist named alone plays its own song, not the first video', () => {
   expect(pickTrack(deru, false)?.id).toBe('aaaaaaaaaaa')
   expect(byArtist({ id: 'x', title: 'Pixies – Where Is My Mind?', seconds: 230 }, 'pixies')).toBe(true)
   expect(byArtist({ id: 'x', title: 'Deruta pottery', seconds: 230 }, 'Deru')).toBe(false)
+})
+
+test('the artist own channel counts as the artist', () => {
+  const rows = [
+    'aaaaaaaaaaa\tA kitchen tour\t500\tJulie Deru',
+    'bbbbbbbbbbb\t1979\t291\tDeru - Topic',
+  ].join('\n')
+  expect(pickTrack(rows, false, 'Deru')?.id).toBe('bbbbbbbbbbb')
+  expect(artistKey('PixiesOfficial')).toBe(artistKey('The Pixies - Topic'))
+})
+
+test('album choices: albums before singles, one version of each album', () => {
+  const info = (url: string, line: string) => parseAlbumInfo(url, line)!
+  const rows = [
+    info('u1', 'Album - Deru (Back Room Edition)\t1\tFarsi'),
+    info('u2', 'Album - 1979: Remixed\t6\tDeRu'),
+    info('u3', 'Album - 1979\t9\tDeRu'),
+    info('u4', 'Album - 1979 (2020 Remaster)\t9\tDeRu - Topic'),
+    info('u5', 'Album - Doolittle\t15\tPixiesOfficial'),
+    info('u6', 'Album - Doolittle (Deluxe Edition)\t30\tThe Pixies - Topic'),
+  ]
+  expect(albumChoices(rows).map(r => r.url)).toEqual(['u2', 'u3', 'u5'])
+  expect(albumBase('Surfer Rosa - 2007 Remaster')).toBe('surfer rosa')
+  expect(albumChoices([rows[0]!]).map(r => r.url)).toEqual(['u1'])  // only singles: kept rather than nothing
 })

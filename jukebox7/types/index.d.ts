@@ -22,7 +22,8 @@ export type Say = { mood: 'watch' | 'error'; event: string; at: number }
 
 // The last search asked for a pick (/music find, the pane's f, the phone):
 // what was asked and the results, in YouTube's order.
-export type Found = { query: string; tracks: Track[] }
+// `albums`: after an "album <words>" search, each result's album page, by index.
+export type Found = { query: string; tracks: Track[]; albums?: string[] }
 
 // One model call of this mod (the intent of a prompt), for usage-bell's tally.
 export type ModelUse = { model: string; input: number; output: number; cacheRead: number; at: number }
