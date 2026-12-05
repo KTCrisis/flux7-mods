@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { test, expect, mock } from 'claude-code/testing'
 import { pauseArgv, parseIntent, pickTrack, byArtist, startArgv, killVlcArgv, stopVlcArgv, detachedKillVlcArgv, progress, isSong, GENRES, volumeArgv, duckArgv, DUCK, buttonRows, isCandidate, durationArgv, clampVolume, rain, musicSearch, parseTracks, parseRadio, introEvent, listing } from './register'
 import { parseJukebox } from './remote'
-import { percentToDb } from './vlc'
+import { percentToDb, metaJson, handoffArgv } from './vlc'
 import { appendArgv, writeArgv, trackToml, playlistName } from './cliamp'
 import { unmark, shuffled, FAVORITES, freshArtists, freshSongs, radioDiscovery, parseRadioRows, parseAlbum, albumListArgv, albumChoices, albumBase, parseAlbumInfo, artistKey } from './register'
 
@@ -66,7 +66,7 @@ test('asking for ambient plays the first song of five to twenty minutes through 
   expect(r.drop).toContain('Tranquility')
   expect(argv[0]?.at(-1)).toBe('ytsearch8:ambient music')
   expect(argv[1]).toEqual(stopVlcArgv)
-  expect(argv[2]).toEqual(startArgv('DRFHklnN-SM'))
+  expect([argv[2]?.[2], argv[2]?.at(-1)]).toEqual([startArgv('DRFHklnN-SM')[2], 'DRFHklnN-SM'])
   expect(argv[2]?.[2]).toContain('vlc.exe')
   expect(toasts).toEqual(['music now playing: Tranquility - Deep Healing Ambient'])
 })
@@ -95,7 +95,8 @@ test('pause asks VLC to pause, stop ends the group and stops VLC', async ($, on)
 test('a first song, nothing playing from here, still stops a song a lost session left on the VLC', async ($, on) => {
   const { argv } = engine(on, '{"action":"play","query":"ambient music","long":true}')
   await $.prompt.submit(typed('joue moi un peu de musique ambient'))
-  expect(argv.slice(1, 3)).toEqual([stopVlcArgv, startArgv('DRFHklnN-SM')])
+  expect(argv[1]).toEqual(stopVlcArgv)
+  expect([argv[2]?.[2], argv[2]?.at(-1)]).toEqual([startArgv('DRFHklnN-SM')[2], 'DRFHklnN-SM'])
   expect(stopVlcArgv.join(' ')).toContain('command=pl_stop')
 })
 
@@ -126,7 +127,10 @@ test('cliamp, when open, takes the song before VLC and is watched by the file it
   const cl = script.indexOf('cliamp status')
   expect(cl).toBeGreaterThan(-1)
   expect(cl).toBeLessThan(script.indexOf('command=in_play'))
-  expect(script).toContain('url.load')
+  expect(script).toContain('track.play')
+  expect(script).toContain('jukebox7/handoff')
+  expect(metaJson('abcdefghijk', 'Loscil - Endless "Falls"')).toBe('"title": "Endless \\"Falls\\"", "artist": "Loscil"')
+  expect(metaJson('abcdefghijk')).toBe('"title": "abcdefghijk", "artist": ""')
   expect(script).toContain('runtime.status')
   expect(script).toContain('printf cliamp >')
   expect(script).toContain('printf vlc >')
@@ -164,6 +168,13 @@ test('each song joins its genre playlist for cliamp, a YouTube URL with artist a
   expect(trackToml({ id: 'abcdefghijk', title: 'Loscil - Endless "Falls"' })).toBe('[[track]]\npath = "https://www.youtube.com/watch?v=abcdefghijk"\ntitle = "Endless \\"Falls\\""\nartist = "Loscil"\n')
   expect(appendArgv('ambient', { id: 'abcdefghijk', title: 'x' })[2]).toContain('command -v cliamp')
   expect(writeArgv('favorites', []).at(-1)).toBe('')
+})
+
+test('a hand on cliamp leaves its mark, read once by the poll', () => {
+  const s = handoffArgv().join(' ')
+  expect(s).toContain('jukebox7/handoff')
+  expect(s).toContain('rm -f')
+  expect(startArgv('DRFHklnN-SM')[2]).toContain('printf %s "$1" >')
 })
 
 test('Haiku saying none lets the prompt through', async ($, on) => {
@@ -485,7 +496,7 @@ test('/music find lists what YouTube found, numbered, and plays nothing; /music 
   expect(argv.some(a => a[0] === 'bash')).toBe(false)
   const p = await $.command.run(music('pick 2'))
   expect(p.text).toContain('The Aero Skyway')
-  expect(argv).toContainEqual(startArgv('A8ChCZExAsw'))
+  expect(argv.some(a => a[2] === startArgv('A8ChCZExAsw')[2] && a.at(-1) === 'A8ChCZExAsw')).toBe(true)
 })
 
 test('a pick before any search, or past the list, plays nothing and says why', async ($, on) => {

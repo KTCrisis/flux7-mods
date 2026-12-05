@@ -52,16 +52,28 @@ export const CACHE_BYTES = 1024 * 1024 * 1024
 // Which player took the song is written to PLAYER, so pause, volume and stop
 // reach the same one. Nothing to configure: void, without cliamp, keeps VLC.
 export const PLAYER = '"\${XDG_CACHE_HOME:-$HOME/.cache}/jukebox7/player"'
+// A hand on cliamp (another track played from its window) ends the song with
+// its id written here: the poll then steps back instead of starting the next.
+export const HANDOFF = '"\${XDG_CACHE_HOME:-$HOME/.cache}/jukebox7/handoff"'
+export const handoffArgv = (): string[] => ['sh', '-c', `H=${HANDOFF}; [ -f "$H" ] && cat "$H" && rm -f "$H"; true`]
+// Title and artist for cliamp, as JSON members ("Artist - Title" is the
+// jukebox's own form), handed to the song's process in JB_META.
+export const metaJson = (id: string, title = ''): string => {
+  const at = title.indexOf(' - ')
+  const t = title === '' ? id : at > 0 ? title.slice(at + 3) : title
+  const a = at > 0 ? title.slice(0, at) : ''
+  return `"title": ${JSON.stringify(t)}, "artist": ${JSON.stringify(a)}`
+}
 export const CLIAMP_UP = 'command -v cliamp >/dev/null 2>&1 && cliamp status >/dev/null 2>&1'
 const CLIAMP_PLAY =
-  `if ${CLIAMP_UP}; then printf cliamp > ${PLAYER}; ` +
-  `cliamp remote call --wait url.load --params "{\\"path\\": \\"$f\\", \\"play\\": true}" >/dev/null || exit 1; ` +
+  `rm -f ${HANDOFF}; if ${CLIAMP_UP}; then printf cliamp > ${PLAYER}; ` +
+  `cliamp remote call --wait track.play --params "{\\"track\\": {\\"path\\": \\"$f\\", $JB_META}}" >/dev/null || exit 1; ` +
   `cs() { cliamp remote call --wait runtime.status 2>/dev/null; }; ` +
   `cst() { printf %s "$1" | grep -o "\\"state\\":\\"[a-z]*\\"" | head -1 | cut -d: -f2 | tr -d "\\""; }; ` +
   `cur() { printf %s "$1" | grep -o "\\"track\\":{[^}]*}" | head -1 | grep -qF "\\"path\\":\\"$f\\""; }; ` +
   `i=0; until s=$(cs); [ "$(cst "$s")" = playing ] && cur "$s"; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.25; done; ` +
   `trap exit TERM; ` +
-  `while sleep 1; do s=$(cs) || exit; t=$(cst "$s"); [ -z "$t" ] && exit; [ "$t" = stopped ] && exit; cur "$s" || exit; done; fi; ` +
+  `while sleep 1; do s=$(cs) || exit; t=$(cst "$s"); [ -z "$t" ] && exit; [ "$t" = stopped ] && exit; cur "$s" || { printf %s "$1" > ${HANDOFF}; exit; }; done; fi; ` +
   `printf vlc > ${PLAYER}; `
 // A file is named to VLC as its own host sees it: a Windows path under WSL,
 // the path itself on Linux (the cache holds YouTube ids: no space to encode).
@@ -81,11 +93,13 @@ const PLAY =
   `id=$(st currentplid); trap exit TERM; ` +
   `while sleep 1; do s=$(st state); [ -z "$s" ] && exit; [ "$s" = stopped ] && exit; [ "$(st currentplid)" != "$id" ] && exit; done`
 const PIPE = `${REMOTE}${PLAY}`
-export const startArgv = (id: string): string[] => [
+// The id stays the last argument; the title travels before it, as JSON for cliamp.
+export const startArgv = (id: string, title = ''): string[] => [
   'bash',
   '-c',
-  `setsid bash -c '${PIPE}' _ "$1" </dev/null >/dev/null 2>&1 & echo $!`,
+  `JB_META="$1" setsid bash -c '${PIPE}' _ "$2" </dev/null >/dev/null 2>&1 & echo $!`,
   '_',
+  metaJson(id, title),
   id,
 ]
 // A control goes to the player that took the song: cliamp's command (a shell

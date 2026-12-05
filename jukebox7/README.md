@@ -34,9 +34,12 @@ the model call altogether.
 - **cliamp, when it is open**: on a host where the terminal player
   [cliamp](https://github.com/bjarneo/cliamp) runs, the song goes to it
   instead of VLC: it shows in cliamp's window, with its visualizer, its
-  queue and the desktop theme's colours. The song's process loads the cached
-  file through cliamp's v2 API (`url.load`), then reads `runtime.status`
-  every second and ends when cliamp stops or plays another file. Pause,
+  queue and the desktop theme's colours. The song's process plays the cached
+  file through cliamp's v2 API (`track.play`, with the song's title and
+  artist), then reads `runtime.status` every second and ends when cliamp
+  stops. A track chosen in cliamp's own window is a hand on the player: the
+  song ends with its id in `~/.cache/jukebox7/handoff`, and the jukebox steps
+  back, idle, instead of starting its next song over it. Pause,
   volume (the percent becomes decibels, 100 % = 0 dB) and stop follow the
   player that took the song, written to `~/.cache/jukebox7/player`. cliamp
   is the user's window: the session's end stops its playback, never kills it.

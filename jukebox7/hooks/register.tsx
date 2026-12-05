@@ -3,7 +3,7 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Found, History, ModelUse, Player, Say, Track } from '../types'
 import { chatArgv, drainArgv, heldArgv, parseJukebox, pauseScript, statusArgv } from './remote'
-import { curlArgv, HTTP_PASSWORD, HTTP_PORT, killVlcArgv, percentToDb, startArgv, stopVlcArgv, viaPlayer } from './vlc'
+import { curlArgv, handoffArgv, HTTP_PASSWORD, HTTP_PORT, killVlcArgv, percentToDb, startArgv, stopVlcArgv, viaPlayer } from './vlc'
 import { appendArgv, writeArgv } from './cliamp'
 export { CACHE_BYTES, killVlcArgv, startArgv, stopVlcArgv } from './vlc'
 
@@ -489,7 +489,7 @@ async function playAt($: Engine, tracks: Track[], index: number, genre: string |
     $.ui.status(undefined)
     return undefined
   }
-  const started = await $.process.run(startArgv(track.id))
+  const started = await $.process.run(startArgv(track.id, unmark(track.title)))
   const pgid = Number(started.stdout.trim())
   const p: Player = {
     tracks,
@@ -960,6 +960,15 @@ export const register: Register = on => {
         const alive = await $.process.run(['kill', '-0', '--', `-${p.pgid}`])
         if (alive.exitCode === 0) {
           $.ui.invalidate('ui.render')
+          return
+        }
+        // A hand on cliamp took the player: the jukebox steps back, idle,
+        // instead of starting its next song over the one chosen there.
+        const handed = (await $.process.run(handoffArgv())).stdout.trim()
+        if (handed !== '' && handed === p.tracks[p.index]?.id) {
+          await update($, player, () => IDLE)
+          $.ui.status(undefined)
+          $.ui.toast('music: cliamp took over, the jukebox steps back')
           return
         }
         // Nothing to follow (the list ended, no network, no station): the
