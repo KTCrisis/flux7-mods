@@ -1,6 +1,6 @@
 import type { On } from 'claude-code'
 import { test, expect, mock } from 'claude-code/testing'
-import { drawsPictures, withPrivate } from './register'
+import { drawsPictures, isCut, withPrivate } from './register'
 import { facePixel, faceSample, faceCells, pickFace, TINT, type View } from './draw'
 import { commandEvent, heard, heardSay, landed, nextStreak, streakNote } from './hearing'
 import { HOST_PLAY, speakScript, synthArgv } from './voice'
@@ -708,6 +708,13 @@ test('the band under the text is drawn the same way, without a face, and loops i
   expect(at(img, width, Math.floor(width / 2), Math.floor(height / 2))[2]).toBeGreaterThan(0)
   expect(hdKey({ ...v, step: 1 })).not.toBe(hdKey(v))
   expect(hdKey(v)).not.toBe(hdKey({ ...v, band: 'face' }))
+})
+
+test('an HD write cut with its dispatch stays quiet; a real failure is still told', () => {
+  expect(isCut(new Error('HooksError: avatar7: $.process.run(sh) aborted'))).toBe(true)
+  expect(isCut('HooksError: avatar7: $.fs.write aborted\n')).toBe(true)
+  expect(isCut(new Error('/dev/shm/avatar7-hd/x.rgba: base64: invalid input'))).toBe(false)
+  expect(isCut(new Error('No space left on device'))).toBe(false)
 })
 
 test('a resize makes no HD picture until the size has held SETTLE_FRAMES', () => {
