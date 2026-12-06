@@ -113,9 +113,30 @@ The panes share one look, jukebox7's and avatar7's. Nothing is imported: each mo
 
 ## Loading
 
-One session, one or several mods:
+The commands below assume the repository is cloned in `~/flux7-mods`:
 
-    claude --plugin-dir ~/flux7-mods/avatar7 --plugin-dir ~/flux7-mods/mesh7-pane --plugin-dir ~/flux7-mods/atelier-bell --plugin-dir ~/flux7-mods/usage-bell --plugin-dir ~/flux7-mods/jukebox7
+    git clone https://github.com/KTCrisis/flux7-mods ~/flux7-mods
+
+One session, one or several mods: pass one `--plugin-dir` per mod and keep the ones you
+want. All eight:
+
+    claude \
+      --plugin-dir ~/flux7-mods/avatar7 \
+      --plugin-dir ~/flux7-mods/mesh7-pane \
+      --plugin-dir ~/flux7-mods/atelier-bell \
+      --plugin-dir ~/flux7-mods/usage-bell \
+      --plugin-dir ~/flux7-mods/jukebox7 \
+      --plugin-dir ~/flux7-mods/atlas7 \
+      --plugin-dir ~/flux7-mods/net7 \
+      --plugin-dir ~/flux7-mods/market7
+
+A shell alias keeps a set at hand, for instance the stage and the mesh:
+
+    alias avatar7='claude --plugin-dir ~/flux7-mods/avatar7 --plugin-dir ~/flux7-mods/mesh7-pane'
+
+`atelier-bell` and `market7` read local services (flux7-studio; two trading screens and a
+server): without them atelier-bell has nothing to ring for, and market7 lists the sources it
+could not read.
 
 Every interactive session: add the folder to `CLAUDE_CODE_PLUGIN_DIRS` in the
 `env` block of `~/.claude/settings.json` (colon-separated absolute paths).
