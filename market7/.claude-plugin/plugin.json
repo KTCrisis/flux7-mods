@@ -9,14 +9,14 @@
     "stocks_dir": {
       "type": "string",
       "title": "Stock screen folder",
-      "description": "Folder of the valuation screen (run_valuation.py --json), e.g. ~/ibkr-bot; empty skips the stocks",
-      "default": "~/ibkr-bot"
+      "description": "Folder of the valuation screen (run_valuation.py --json), e.g. ~/trading/ibkr; empty skips the stocks",
+      "default": "~/trading/ibkr"
     },
     "crypto_dir": {
       "type": "string",
       "title": "Crypto screen folder",
-      "description": "Folder of the crypto trend screen (tools/trend_screen.py --json), e.g. ~/kraken-bot; empty skips the crypto",
-      "default": "~/kraken-bot"
+      "description": "Folder of the crypto trend screen (tools/trend_screen.py --json), e.g. ~/trading/kraken; empty skips the crypto",
+      "default": "~/trading/kraken"
     },
     "server_env": {
       "type": "string",

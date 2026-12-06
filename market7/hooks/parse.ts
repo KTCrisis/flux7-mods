@@ -103,7 +103,7 @@ export const clock = (ms: number): string => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-// "~/ibkr-bot" -> "$HOME/ibkr-bot" inside double quotes, for `sh -c`; a quote in the setting is refused.
+// "~/trading/ibkr" -> "$HOME/trading/ibkr" inside double quotes, for `sh -c`; a quote in the setting is refused.
 export const shellDir = (dir: string): string | null => {
   const d = dir.trim()
   if (d === '' || /["`\\$]/.test(d.replace(/^~/, ''))) return null

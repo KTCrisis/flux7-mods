@@ -21,8 +21,8 @@ A source that fails keeps its last reading and is named in amber at the top.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `stocks_dir` | `~/ibkr-bot` | folder of the valuation screen; empty skips the stocks |
-| `crypto_dir` | `~/kraken-bot` | folder of the crypto screen; empty skips the crypto |
+| `stocks_dir` | `~/trading/ibkr` | folder of the valuation screen; empty skips the stocks |
+| `crypto_dir` | `~/trading/kraken` | folder of the crypto screen; empty skips the crypto |
 | `server_env` | `~/.config/flux7/market7.env` | a file holding `SERVER=user@host`; missing, the server section is skipped |
 | `refresh_minutes` | `60` | reading interval while the pane is open |
 
