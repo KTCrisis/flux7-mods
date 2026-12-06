@@ -330,6 +330,12 @@ async function hdOnDisk($: Engine, files: Map<string, 'pending' | 'ready'>): Pro
   for (const name of ls.stdout.split('\n')) if (name.endsWith('.rgba')) files.set(`${HD_DIR}/${name}`, 'ready')
 }
 
+// A write started from a render or a tick dies with that dispatch when the
+// engine abandons it (a newer frame, an interrupt): the engine cuts the `$`
+// call in flight. Nothing is lost, the next frame asks for the picture again,
+// so such a cut is not worth a line in the transcript.
+export const isCut = (err: unknown): boolean => /\baborted$/.test(String(err).trim())
+
 // Starts writing a picture's file unless it is there or on its way; `files`,
 // by path, marks it pending, then ready. `rgba`, when the render just made the
 // picture, spares making it twice.
@@ -342,7 +348,7 @@ function hdEnsure($: Engine, files: Map<string, 'pending' | 'ready'>, hv: HdView
     () => files.set(path, 'ready'),
     err => {
       files.delete(path)
-      $.ui.log(`avatar7: HD picture not written: ${String(err)}`)
+      if (!isCut(err)) $.ui.log(`avatar7: HD picture not written: ${String(err)}`)
     },
   )
 }
