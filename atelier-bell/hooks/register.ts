@@ -48,7 +48,7 @@ export const register: Register = on => {
       try {
         const [out, queue, prog] = await Promise.all([
           $.http.fetch(`${STUDIO}/outputs`),
-          $.http.fetch(`${COMFY}/queue`),
+          $.http.fetch(`${COMFY}/api/queue`),
           $.http.fetch(`${STUDIO}/clips/progress`),
         ])
         if (!out.ok) return
