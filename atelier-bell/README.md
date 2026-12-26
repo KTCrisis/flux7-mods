@@ -6,7 +6,7 @@ work. Studio only for now.
 ## What it does
 
 Every 3 s it reads `GET localhost:8700/outputs` and `/clips/progress`
-(flux7-studio) and `GET localhost:8188/queue` (ComfyUI):
+(flux7-studio) and `GET localhost:8188/api/queue` (ComfyUI):
 
 - a new output (image, video) since the last poll: a toast, `studio: image
   kf_00042_.png is ready`, or one toast for a batch;

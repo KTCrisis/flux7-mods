@@ -47,7 +47,7 @@ test('a clip render shows its progress, then rings when its mp4 is there', async
   let progress = [{ clip: 'descent', file: 'd.mp4', done: 150, total: 300, left: 200 }]
   const body: Record<string, () => unknown> = {
     'http://localhost:8700/outputs': () => [],
-    'http://localhost:8188/queue': () => ({ queue_running: [], queue_pending: [] }),
+    'http://localhost:8188/api/queue': () => ({ queue_running: [], queue_pending: [] }),
     'http://localhost:8700/clips/progress': () => progress,
     'http://localhost:8700/clips': () => [{ name: 'descent', renders: [{ file: 'd.mp4' }] }],
   }
